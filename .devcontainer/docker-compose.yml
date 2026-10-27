@@ -1,6 +1,6 @@
 # My_init_setting 専用の開発コンテナ
 # 共通部分（ports・seccomp・claude-home・共通プラグイン・CLAUDE.md・hook・agy 設定・共通 env・Orca/SSH・github MCP サーバー）は
-# ../../container/base.yml にある。ここは My_init_setting 固有の差分だけ。
+# ../../.container/base.yml にある。ここは My_init_setting 固有の差分だけ。
 # name と container_name は `llm` 関数が (Get-Item .).Name（ディレクトリ名）で参照する。
 # .devcontainer/zellij-layout.kdl を COPY するので build の context は .devcontainer（.）。
 #
@@ -39,7 +39,7 @@ name: my_init_setting
 services:
   node:
     extends:
-      file: ../../container/base.yml
+      file: ../../.container/base.yml
       service: node
     container_name: My_init_setting
     build:

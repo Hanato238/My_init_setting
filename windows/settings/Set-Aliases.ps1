@@ -96,6 +96,7 @@ function mf           { & chrome 'https://moneyforward.com/' }
 function oe           { & chrome 'https://www.openevidence.com/' }
 function keepa        { & chrome 'https://keepa.com/#!' }
 function asc          { & chrome 'https://sellercentral.amazon.co.jp/home' }
+function cyteki       { & chrome 'https://cyteki.com/Login' }
 
 Set-Alias -Name "vectra"    -Value "C:\Vectra\bin\vectra.exe"
 Set-Alias -Name "dbManager" -Value "C:\Program Files\Canfield Scientific Inc\DbManager\bin\dbmanager.exe"
@@ -207,7 +208,7 @@ function Initialize-DevcontainerSsh {
     # Pick the host port for the sshd that claude-base runs in a devcontainer (for Orca SSH worktrees)
     # and keep it in ~/.ssh/config as `Host <dir, lowercased>`. That Port is the ledger: once written, the
     # same number is reused on every run, so Orca's settings never change.
-    # Applies when docker-compose.yml publishes "127.0.0.1:${SSH_PORT:-}:2222".
+    # Applies when docker-compose.yml publishes "127.0.0.1:${SSH_PORT:-}:2222", or extends .container/base.yml (which does).
     # The sshd takes node with an empty password and no keys: the port is published on 127.0.0.1 only,
     # so only host processes (which can docker exec anyway) reach it. Its host key is regenerated on
     # every start, so the entry skips host key checking.
@@ -216,7 +217,9 @@ function Initialize-DevcontainerSsh {
 
     $compose = Join-Path $TargetDir '.devcontainer\docker-compose.yml'
     if (-not (Test-Path $compose)) { return $null }
-    if ((Get-Content -Raw $compose) -notmatch '127\.0\.0\.1:\$\{SSH_PORT[^}]*\}:2222') { return $null }
+    # Children extend .container/base.yml, which publishes the port, so an extends of it counts too.
+    $composeText = Get-Content -Raw $compose
+    if ($composeText -notmatch '127\.0\.0\.1:\$\{SSH_PORT[^}]*\}:2222' -and $composeText -notmatch 'container[/\\]base\.yml') { return $null }
 
     $sshDir = "$HOME\.ssh"
     if (-not (Test-Path $sshDir)) { New-Item -ItemType Directory -Path $sshDir | Out-Null }
@@ -388,50 +391,7 @@ function llm {
         return
     }
 
-    Write-Host "No .devcontainer found -> generic container" -ForegroundColor Yellow
-    $repoRoot   = "$HOME\workspace\My_init_setting"
-    $image      = 'claude-sandbox:latest'
-    $dockerfile = Join-Path $repoRoot 'claude_container_template\.devcontainer\Dockerfile'
-
-    $null = docker image inspect $image 2>$null
-    if ($Rebuild -or $LASTEXITCODE -ne 0) {
-        if (-not (Test-Path $dockerfile)) { Write-Error "$dockerfile not found"; return }
-        Write-Host "Building $image..." -ForegroundColor Cyan
-        docker build -t $image -f $dockerfile $repoRoot
-        if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to build image'; return }
-    }
-
-    # Container name = project (directory) name, same as the .devcontainer convention.
-    # Only characters Docker rejects in a container name are replaced.
-    $projectName = (Get-Item $targetDir).Name
-    $container   = $projectName -replace '[^a-zA-Z0-9_.\-]', '-' -replace '^[^a-zA-Z0-9]', 'c'
-    $dirLabel    = 'claude-sandbox.dir'
-
-    $status = docker inspect --format '{{.State.Status}}' $container 2>$null
-    if ($status) {
-        # The name has no prefix, so an unrelated container may already own it.
-        # Only reuse (or remove) the one this function created for this directory.
-        $labels = docker inspect --format '{{json .Config.Labels}}' $container 2>$null | ConvertFrom-Json
-        if (-not $labels -or $labels.$dirLabel -ne $targetDir) {
-            Write-Error "A container named '$container' already exists but was not created for $targetDir. Remove it with 'docker rm -f $container' if it is no longer needed."
-            return
-        }
-        if ($Rebuild) {
-            docker rm -f $container | Out-Null
-            $status = $null
-        }
-    }
-
-    if (-not $status) {
-        Write-Host "Creating container $container..." -ForegroundColor Cyan
-        docker run -d --name $container --label "$dirLabel=$targetDir" -v "${targetDir}:/workspace" -w /workspace $image sleep infinity | Out-Null
-        if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to create container'; return }
-    } elseif ($status -ne 'running') {
-        docker start $container | Out-Null
-        if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to start container'; return }
-    }
-
-    docker exec -it -e "TERM=xterm-256color" -e "PROJECT_NAME=$projectName" $container zellij @Rest
+    Write-Error "$targetDir\.devcontainer not found. Create it with the create-project skill (workspace .container/template)."
 }
 
 function nlm-login {
@@ -440,7 +400,7 @@ function nlm-login {
         [string]$Directory = '.'
     )
     $targetDir = (Get-Item $Directory).FullName
-    $scriptPath = Join-Path $targetDir '.devcontainer\nlm-login.ps1'
+    $scriptPath = Join-Path $targetDir '.devcontainer\scripts\nlm-login.ps1'
     if (-not (Test-Path $scriptPath)) {
         Write-Error "$scriptPath が見つかりません。"
         return
@@ -486,7 +446,7 @@ function gws-login {
         Write-Host "Container already running ($container)" -ForegroundColor Green
     }
 
-    $scriptPath = Join-Path $targetDir '.devcontainer\gws-login.ps1'
+    $scriptPath = Join-Path $targetDir '.devcontainer\scripts\gws-login.ps1'
     if (-not (Test-Path $scriptPath)) {
         Write-Error "$scriptPath が見つかりません。"
         return
