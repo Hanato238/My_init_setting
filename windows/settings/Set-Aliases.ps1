@@ -290,18 +290,6 @@ function Initialize-DevcontainerSsh {
     return $port
 }
 
-# Token of the host gh login (empty when gh is missing or logged out). Keeps an existing GH_TOKEN.
-function Get-HostGhToken {
-    if ($env:GH_TOKEN) { return $env:GH_TOKEN }
-    if (-not (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) { return '' }
-    $token = gh auth token 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $token) {
-        Write-Warning 'gh is not logged in on the host; Orca cannot read tasks inside the container (run: gh auth login)'
-        return ''
-    }
-    return "$token".Trim()
-}
-
 function llm {
     param(
         [Parameter(Position=0)]
@@ -348,9 +336,6 @@ function llm {
         # compose publishes sshd on 127.0.0.1:${SSH_PORT:-}; an empty value lets Docker pick a free port.
         $prevSshPort  = $env:SSH_PORT
         $env:SSH_PORT = if ($sshPort) { "$sshPort" } else { '' }
-        # base.yml passes GH_TOKEN to the container; Orca reads tasks over SSH with the container's gh.
-        $prevGhToken  = $env:GH_TOKEN
-        $env:GH_TOKEN = Get-HostGhToken
         try {
             $status = docker inspect --format '{{.State.Status}}' $container 2>$null
 
@@ -400,7 +385,6 @@ function llm {
             }
         } finally {
             $env:SSH_PORT = $prevSshPort
-            $env:GH_TOKEN = $prevGhToken
         }
 
         docker exec -it $container zellij @Rest
@@ -444,10 +428,7 @@ function gws-login {
     $status = docker inspect --format '{{.State.Status}}' $container 2>$null
     if ($status -ne 'running') {
         Write-Host "Starting container..." -ForegroundColor Cyan
-        # Same GH_TOKEN as llm, so compose does not recreate the container without it.
-        $prevGhToken  = $env:GH_TOKEN
-        $env:GH_TOKEN = Get-HostGhToken
-        try { docker compose -f $compose up -d } finally { $env:GH_TOKEN = $prevGhToken }
+        docker compose -f $compose up -d
         if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to start container'; return }
 
         $ready = $false
