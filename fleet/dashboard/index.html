@@ -1,0 +1,730 @@
+<title>PC 同期ボード</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!--
+  管理サーバー（remote 機）が配信するダッシュボード。閲覧専用。
+  - config.json があればそれを使う（本番: GitHub raw + reports API）。無ければ sample/ のデータで動く。
+  - あるべき姿 = fleet/packages/{base,<role>}.json + tags/<tag>.json（ブラウザ側で合成）
+  - 本番配信時はサーバーが先頭に <!doctype html> を付けて返す。
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: 状態サマリー（フィルターを兼ねる）→ 端末表 → 行を開くと差分の詳細 */
+:root {
+  --bg: #f3f5f7;
+  --surface: #ffffff;
+  --fg: #17202a;
+  --muted: #5c6b7a;
+  --line: #dde3e9;
+  --accent: #1f5fa8;
+  --ok: #217a4b;      --ok-bg: #e3f3ea;
+  --warn: #8a5a00;    --warn-bg: #fbf0d9;
+  --bad: #b3261e;     --bad-bg: #fbe5e3;
+  --idle: #5c6b7a;    --idle-bg: #e8ecf0;
+  --code-bg: #eef1f4;
+  --font-body: "IBM Plex Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1419; --surface: #171e26; --fg: #e4e9ee; --muted: #95a3b1; --line: #2a3440; --accent: #7fb2ec;
+    --ok: #6fcf97; --ok-bg: #16301f; --warn: #f0c060; --warn-bg: #33280f; --bad: #f2867e; --bad-bg: #3a1a18; --idle: #95a3b1; --idle-bg: #232c36;
+    --code-bg: #10161d; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1419; --surface: #171e26; --fg: #e4e9ee; --muted: #95a3b1; --line: #2a3440; --accent: #7fb2ec;
+  --ok: #6fcf97; --ok-bg: #16301f; --warn: #f0c060; --warn-bg: #33280f; --bad: #f2867e; --bad-bg: #3a1a18; --idle: #95a3b1; --idle-bg: #232c36;
+  --code-bg: #10161d; color-scheme: dark;
+}
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 14px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 48px;
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; }
+h1 { font-size: 22px; margin: 0; font-weight: 700; text-wrap: balance; }
+.meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.mono { font-family: var(--font-mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.notice { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 8px 12px; font-size: 13px; }
+.notice[data-kind="error"] { background: var(--bad-bg); color: var(--bad); }
+
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.tile {
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  display: grid; gap: 2px; border-left: 4px solid var(--tone, var(--line));
+}
+.tile:hover { border-color: var(--accent); border-left-color: var(--tone, var(--accent)); }
+.tile[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -1px; }
+.tile:focus-visible, .row:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tile .n { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.tile .l { font-size: 12px; color: var(--muted); letter-spacing: .02em; }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; color: var(--muted); font-size: 13px; }
+.toolbar label { display: flex; gap: 6px; align-items: center; }
+select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+
+.tablebox { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; min-width: 760px; }
+th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .03em; white-space: nowrap; }
+tbody tr.row { cursor: pointer; }
+tbody tr.row:hover { background: var(--bg); }
+tbody tr.row[aria-expanded="true"] { background: var(--bg); }
+tr.detail td { background: var(--bg); padding: 4px 12px 16px; }
+.host { font-weight: 700; font-family: var(--font-mono); font-size: 13.5px; }
+
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--tone); background: var(--tone-bg); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.t-ok { --tone: var(--ok); --tone-bg: var(--ok-bg); }
+.t-warn { --tone: var(--warn); --tone-bg: var(--warn-bg); }
+.t-bad { --tone: var(--bad); --tone-bg: var(--bad-bg); }
+.t-idle { --tone: var(--idle); --tone-bg: var(--idle-bg); }
+.role { font-size: 12px; color: var(--muted); }
+.sha-ok { color: var(--ok); }
+.sha-behind { color: var(--warn); }
+.age-stale { color: var(--bad); font-weight: 500; }
+
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding-top: 8px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; min-width: 0; }
+.panel h3 { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .03em; margin: 0 0 6px; }
+.panel ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.panel p { margin: 0; color: var(--muted); }
+.panel li { overflow-wrap: anywhere; }
+.empty { padding: 32px 12px; text-align: center; color: var(--muted); }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tab {
+  font: inherit; font-weight: 500; color: var(--muted); background: none; border: 0; cursor: pointer;
+  padding: 8px 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap;
+}
+.tab:hover { color: var(--fg); }
+.tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabpanel { display: grid; gap: 20px; }
+.lead { margin: 0; color: var(--muted); max-width: 70ch; }
+
+table.matrix { min-width: 640px; }
+.matrix th.col, .matrix td.cell { text-align: center; }
+.matrix tr.group th { background: var(--bg); color: var(--fg); font-weight: 700; font-size: 12.5px; letter-spacing: .04em; }
+.mark { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.mark.base { background: none; border: 2px solid var(--muted); width: 8px; height: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 12.5px; align-items: center; }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.cov-full { color: var(--ok); }
+.cov-part { color: var(--warn); }
+input[type="search"] { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 0; }
+input[type="search"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.rolecard { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.rolecard h2 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.rolecard h2 .mono { color: var(--muted); font-weight: 400; }
+.rolecard p { margin: 0; color: var(--muted); }
+.rolecard dl { margin: 0; display: grid; grid-template-columns: 7.5em 1fr; gap: 6px 10px; }
+.rolecard dt { color: var(--muted); font-size: 12.5px; }
+.rolecard dd { margin: 0; overflow-wrap: anywhere; }
+h2.section { font-size: 15px; margin: 4px 0 0; }
+
+/* グループポリシー表（LGPO テキストを構成 → カテゴリ → ポリシー → 値で表示） */
+table.gpo { min-width: 860px; }
+.gpo th.col, .gpo td.cell { text-align: center; width: 92px; }
+.gpo tr.scope th { background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 700; letter-spacing: .04em; }
+.gpo tr.cat th { background: var(--bg); font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.gpo tr.cat .sep { padding: 0 4px; opacity: .6; }
+.gpo tr.policy td { border-bottom: 0; padding-bottom: 2px; }
+.gpo tr.policy .name { font-weight: 700; }
+.gpo tr.policy .note { display: block; font-size: 12px; color: var(--warn); }
+.gpo tr.value { cursor: pointer; }
+.gpo tr.value:hover, .gpo tr.value[aria-expanded="true"] { background: var(--bg); }
+.gpo tr.value:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gpo tr.value td:first-child { padding-left: 28px; }
+.gpo .reg { overflow-wrap: anywhere; }
+.gpo .hive, .gpo .type { color: var(--muted); }
+.gpo .vn { color: var(--accent); font-weight: 500; }
+.ov { display: block; font-family: var(--font-mono); font-size: 11.5px; color: var(--warn); }
+.gpo tr.raw td { background: var(--bg); padding: 4px 12px 14px 28px; }
+.rawgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+.rawbox { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
+.rawhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+pre { margin: 0; background: var(--code-bg); border-radius: 4px; padding: 8px 10px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; }
+pre .c { color: var(--muted); }
+.copy { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; cursor: pointer; }
+.copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+footer { color: var(--muted); font-size: 12px; }
+@media (prefers-reduced-motion: no-preference) { .tile, tbody tr.row { transition: background-color .12s, border-color .12s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>PC 同期ボード</h1>
+    <div class="meta">
+      <span>集計時刻 <span id="generated" class="mono">—</span></span>
+      <span>main <span id="sha-main" class="mono">—</span></span>
+      <span>release <span id="sha-release" class="mono">—</span></span>
+    </div>
+  </header>
+  <div id="notice" class="notice" hidden></div>
+
+  <nav class="tabs" role="tablist" aria-label="表示の切り替え">
+    <button type="button" class="tab" role="tab" id="tab-hosts" data-tab="hosts" aria-controls="panel-hosts" aria-selected="true">端末</button>
+    <button type="button" class="tab" role="tab" id="tab-apps" data-tab="apps" aria-controls="panel-apps" aria-selected="false">インストールするアプリ</button>
+    <button type="button" class="tab" role="tab" id="tab-perms" data-tab="perms" aria-controls="panel-perms" aria-selected="false">権限とポリシー</button>
+  </nav>
+
+  <section class="tabpanel" id="panel-hosts" role="tabpanel" aria-labelledby="tab-hosts">
+  <section class="summary" id="summary" aria-label="状態ごとの台数（押すと絞り込み）"></section>
+
+  <div class="toolbar">
+    <label for="f-role">ロール
+      <select id="f-role">
+        <option value="">すべて</option><option value="private">private</option><option value="remote">remote</option><option value="lending">lending</option>
+      </select>
+    </label>
+    <label for="f-tailnet">Tailnet
+      <select id="f-tailnet">
+        <option value="">すべて</option><option value="own">自分</option><option value="lending">lending</option>
+      </select>
+    </label>
+    <span id="count"></span>
+  </div>
+
+  <div class="tablebox">
+    <table>
+      <thead>
+        <tr><th>端末</th><th>状態</th><th>ロール / リング</th><th>適用コミット</th><th>最終報告</th><th>不足</th><th>失敗</th></tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="7" class="empty">読み込み中…</td></tr></tbody>
+    </table>
+  </div>
+
+  <footer>報告は 6 時間ごと。24 時間以上報告が無い端末は「報告途絶」。行を押すと不足パッケージと失敗内容を表示します。</footer>
+  </section>
+
+  <section class="tabpanel" id="panel-apps" role="tabpanel" aria-labelledby="tab-apps" hidden>
+    <p class="lead">ロールとタグごとに入れるアプリの一覧です（main ブランチの fleet/packages）。各端末に入るのは base ＋ ロール ＋ タグを合わせたものです。「導入済み」は、そのアプリを入れるべき端末のうち報告で確認できた台数です。</p>
+    <div class="toolbar">
+      <label for="f-manager">種類
+        <select id="f-manager"><option value="">すべて</option></select>
+      </label>
+      <label for="f-app">検索 <input type="search" id="f-app" placeholder="パッケージ ID"></label>
+      <div class="legend"><span><i class="mark base"></i>base（全端末共通）</span><span><i class="mark"></i>このロール・タグで追加</span></div>
+    </div>
+    <div class="tablebox"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <section class="tabpanel" id="panel-perms" role="tabpanel" aria-labelledby="tab-perms" hidden>
+    <p class="lead">ロールごとのアカウント・実行権限・ネットワークの届く範囲と、適用するローカル グループ ポリシー（LGPO）の層です（fleet/roles.json）。</p>
+    <div class="roles" id="roles"></div>
+    <h2 class="section">ローカル グループ ポリシー</h2>
+    <p class="lead">fleet/lgpo の LGPO テキスト（<span class="mono">LGPO.exe /parse</span> 形式）をそのまま読み込んでいます。各端末には base を流したあとロールの層を流すので、同じ値が両方にあればロールの層が勝ちます。値の行を押すと LGPO テキストを表示します。</p>
+    <div class="notice">ユーザーの構成のポリシーは、管理者を含むその端末の全ユーザーに効きます。lending で利用者だけに効かせる方法は、フェーズ5で確認してから決めます。</div>
+    <div class="toolbar">
+      <label for="g-scope">構成
+        <select id="g-scope"><option value="">すべて</option><option value="Computer">コンピューターの構成</option><option value="User">ユーザーの構成</option></select>
+      </label>
+      <label for="g-role">ロール
+        <select id="g-role"><option value="">すべて</option><option value="private">private</option><option value="remote">remote</option><option value="lending">lending</option></select>
+      </label>
+      <label for="g-q">検索 <input type="search" id="g-q" placeholder="ポリシー名・キー・値名"></label>
+      <div class="legend"><span><i class="mark base"></i>base</span><span><i class="mark"></i>ロールの層</span><span><span class="ov">DWORD:0</span>上書き後の値</span></div>
+    </div>
+    <div class="tablebox"><table class="gpo" id="gpo"></table></div>
+    <footer id="gpo-summary"></footer>
+  </section>
+</div>
+
+<script>
+const DEFAULT_CONFIG = {
+  // 本番は管理サーバーの config.json で上書きする（例は windows/FLEET.md 参照）
+  fleetBase: 'sample/',            // '{branch}' を含めるとリングごとのブランチから読む
+  branchesUrl: 'sample/branches.json', // { "main": sha, "release": sha }
+  branchesApi: null,               // 例: 'https://api.github.com/repos/Hanato238/My_init_setting/branches/'
+  reportsUrl: 'sample/reports.json',
+  staleHours: 24,
+  sample: true,
+};
+const MANAGERS = ['winget', 'choco', 'local', 'npm', 'uv', 'cargo'];
+// local（choco 自作パッケージ）は choco の一覧で照合する
+const INSTALLED_KEY = { local: 'choco' };
+
+const STATUS = {
+  unregistered: { label: '台帳に未登録', tone: 't-bad' },
+  never:        { label: '報告なし',     tone: 't-bad' },
+  stale:        { label: '報告途絶',     tone: 't-bad' },
+  failed:       { label: '失敗あり',     tone: 't-bad' },
+  behind:       { label: '未適用',       tone: 't-warn' },
+  drift:        { label: '不足あり',     tone: 't-warn' },
+  reboot:       { label: '再起動待ち',   tone: 't-warn' },
+  ok:           { label: '同期済み',     tone: 't-ok' },
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const short = (sha) => (sha ? sha.slice(0, 7) : '—');
+
+async function getJson(url, optional = false) {
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`${res.status} ${url}`);
+    return await res.json();
+  } catch (e) {
+    if (optional) return null;
+    throw e;
+  }
+}
+
+async function loadConfig() {
+  const override = await getJson('config.json', true);
+  return { ...DEFAULT_CONFIG, ...(override || {}), sample: !override };
+}
+
+async function loadBranches(cfg) {
+  if (!cfg.branchesApi) return getJson(cfg.branchesUrl);
+  const out = {};
+  for (const b of ['main', 'release']) out[b] = (await getJson(cfg.branchesApi + b)).commit.sha;
+  return out;
+}
+
+const pkgCache = new Map();
+function loadPackageFile(cfg, branch, path) {
+  const url = cfg.fleetBase.replace('{branch}', branch) + 'packages/' + path;
+  if (!pkgCache.has(url)) pkgCache.set(url, getJson(url, true).then((j) => j || {}));
+  return pkgCache.get(url);
+}
+
+async function desiredFor(cfg, entry) {
+  const files = ['base.json', `${entry.role}.json`, ...(entry.tags || []).map((t) => `tags/${t}.json`)];
+  const parts = await Promise.all(files.map((f) => loadPackageFile(cfg, entry.ring, f)));
+  const desired = {};
+  for (const m of MANAGERS) desired[m] = [...new Set(parts.flatMap((p) => p[m] || []))];
+  return desired;
+}
+
+function missingPackages(desired, report) {
+  const missing = [];
+  for (const m of MANAGERS) {
+    const key = INSTALLED_KEY[m] || m;
+    const installed = report.packages?.[key];
+    if (!installed) continue; // マシン段の報告に含まれない種類（npm 等）は照合しない
+    const ids = new Set(installed.map((p) => p.id.toLowerCase()));
+    for (const id of desired[m]) if (!ids.has(id.toLowerCase())) missing.push({ manager: m, id });
+  }
+  return missing;
+}
+
+function managedCount(desired) {
+  return MANAGERS.reduce((n, m) => n + desired[m].length, 0);
+}
+
+async function buildRows(cfg, hosts, branches, reportDoc) {
+  const now = new Date(reportDoc.generatedAt || Date.now());
+  const byHost = new Map(reportDoc.reports.map((r) => [r.host, r]));
+  const names = [...new Set([...Object.keys(hosts), ...byHost.keys()])].sort();
+
+  return Promise.all(names.map(async (host) => {
+    const entry = hosts[host];
+    const report = byHost.get(host);
+    const row = { host, entry, report, issues: [], missing: [], desired: null };
+    row.role = entry?.role ?? report?.role ?? '—';
+    row.ring = entry?.ring ?? report?.ring ?? '—';
+    row.tailnet = report?.tailnet ?? (row.role === 'lending' ? 'lending' : 'own');
+    row.target = branches[row.ring];
+
+    if (!entry) row.issues.push('unregistered');
+    if (!report) { row.issues.push('never'); return row; }
+
+    row.ageHours = (now - new Date(report.reportedAt)) / 36e5;
+    if (row.ageHours > cfg.staleHours) row.issues.push('stale');
+    if (report.failures?.length) row.issues.push('failed');
+    if (entry && report.appliedSha !== row.target) row.issues.push('behind');
+    if (entry) {
+      row.desired = await desiredFor(cfg, entry);
+      row.missing = missingPackages(row.desired, report);
+      if (row.missing.length) row.issues.push('drift');
+    }
+    if (report.rebootPending) row.issues.push('reboot');
+    if (!row.issues.length) row.issues.push('ok');
+    return row;
+  }));
+}
+
+function fmtAge(h) {
+  if (h == null) return '—';
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} 分前`;
+  if (h < 48) return `${Math.round(h)} 時間前`;
+  return `${Math.round(h / 24)} 日前`;
+}
+const pill = (key) => `<span class="pill ${STATUS[key].tone}">${STATUS[key].label}</span>`;
+
+let ROWS = [];
+let statusFilter = '';
+let openHost = null;
+
+function renderSummary() {
+  const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, 0]));
+  for (const r of ROWS) for (const i of r.issues) counts[i]++;
+  const tiles = [['', '全端末', ROWS.length, 'var(--accent)']]
+    .concat(Object.entries(STATUS).filter(([k]) => counts[k] || k === 'ok')
+      .map(([k, s]) => [k, s.label, counts[k], `var(--${s.tone.slice(2)})`]));
+  $('summary').innerHTML = tiles.map(([k, label, n, tone]) =>
+    `<button type="button" class="tile" data-status="${k}" aria-pressed="${statusFilter === k}" style="--tone:${tone}">
+       <span class="n">${n}</span><span class="l">${label}</span></button>`).join('');
+}
+
+function detailHtml(r) {
+  if (!r.report) {
+    return `<div class="detail-grid"><div class="panel"><h3>報告</h3><p>この端末からの報告はまだありません。USB 導入が済んでいるか、Tailscale に参加しているかを確認してください。</p></div></div>`;
+  }
+  const missing = r.missing.length
+    ? `<ul>${r.missing.map((m) => `<li><span class="mono">${esc(m.id)}</span> <span class="role">${m.manager}</span></li>`).join('')}</ul>`
+    : `<p>${r.desired ? 'ありません' : '台帳に無いため照合していません'}</p>`;
+  const failures = r.report.failures?.length
+    ? `<ul>${r.report.failures.map((f) => `<li><span class="mono">${esc(f.step)}</span><br>${esc(f.message)}</li>`).join('')}</ul>`
+    : '<p>ありません</p>';
+  const managed = r.desired ? managedCount(r.desired) : 0;
+  const tags = r.entry?.tags?.length ? r.entry.tags.map(esc).join(', ') : 'なし';
+  return `<div class="detail-grid">
+    <div class="panel"><h3>不足しているパッケージ</h3>${missing}</div>
+    <div class="panel"><h3>直近の失敗</h3>${failures}</div>
+    <div class="panel"><h3>構成</h3><ul>
+      <li>適用 <span class="mono">${esc(short(r.report.appliedSha))}</span> / 目標 <span class="mono">${esc(short(r.target))}</span>（${esc(r.ring)}）</li>
+      <li>管理対象 ${managed} 件・タグ ${tags}</li>
+      <li>Tailnet ${r.tailnet === 'lending' ? 'lending' : '自分'}</li>
+      <li>報告時刻 <span class="mono">${esc(new Date(r.report.reportedAt).toLocaleString('ja-JP'))}</span></li>
+      <li>再起動 ${r.report.rebootPending ? '待ち' : '不要'}</li>
+    </ul></div>
+  </div>`;
+}
+
+function renderTable() {
+  const role = $('f-role').value, tailnet = $('f-tailnet').value;
+  const list = ROWS.filter((r) => (!role || r.role === role) && (!tailnet || r.tailnet === tailnet) && (!statusFilter || r.issues.includes(statusFilter)));
+  $('count').textContent = `${list.length} / ${ROWS.length} 台を表示`;
+  if (!list.length) { $('rows').innerHTML = `<tr><td colspan="7" class="empty">条件に合う端末はありません</td></tr>`; return; }
+  $('rows').innerHTML = list.map((r) => {
+    const rep = r.report;
+    const shaCls = !rep ? '' : rep.appliedSha === r.target ? 'sha-ok' : 'sha-behind';
+    const open = openHost === r.host;
+    return `<tr class="row" tabindex="0" data-host="${esc(r.host)}" aria-expanded="${open}">
+        <td><span class="host">${esc(r.host)}</span></td>
+        <td><div class="chips">${r.issues.map(pill).join('')}</div></td>
+        <td>${esc(r.role)} <span class="role">/ ${esc(r.ring)}</span></td>
+        <td class="mono ${shaCls}">${esc(short(rep?.appliedSha))}</td>
+        <td class="${r.ageHours > 24 ? 'age-stale' : ''}">${fmtAge(r.ageHours)}</td>
+        <td class="mono">${rep && r.desired ? r.missing.length : '—'}</td>
+        <td class="mono">${rep ? (rep.failures?.length || 0) : '—'}</td>
+      </tr>${open ? `<tr class="detail"><td colspan="7">${detailHtml(r)}</td></tr>` : ''}`;
+  }).join('');
+}
+
+function render() { renderSummary(); renderTable(); }
+
+$('summary').addEventListener('click', (e) => {
+  const t = e.target.closest('.tile'); if (!t) return;
+  statusFilter = statusFilter === t.dataset.status ? '' : t.dataset.status;
+  render();
+});
+$('rows').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr.row'); if (!tr) return;
+  openHost = openHost === tr.dataset.host ? null : tr.dataset.host;
+  renderTable();
+});
+$('rows').addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr.row')) { e.preventDefault(); e.target.click(); }
+});
+for (const id of ['f-role', 'f-tailnet']) $(id).addEventListener('change', renderTable);
+
+// ---- タブ ----
+const TABS = ['hosts', 'apps', 'perms'];
+function showTab(name) {
+  if (!TABS.includes(name)) name = 'hosts';
+  for (const t of TABS) {
+    $(`tab-${t}`).setAttribute('aria-selected', String(t === name));
+    $(`panel-${t}`).hidden = t !== name;
+  }
+}
+document.querySelector('.tabs').addEventListener('click', (e) => {
+  const t = e.target.closest('.tab'); if (!t) return;
+  showTab(t.dataset.tab);
+  history.replaceState(null, '', '#' + t.dataset.tab);
+});
+document.querySelector('.tabs').addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const cur = TABS.indexOf(document.querySelector('.tab[aria-selected="true"]').dataset.tab);
+  const next = TABS[(cur + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+  showTab(next); $(`tab-${next}`).focus();
+});
+showTab(location.hash.slice(1));
+
+// ---- インストールするアプリ ----
+const ROLES = ['private', 'remote', 'lending'];
+let APPS = null; // { columns: [{key,label,kind}], rows: [{manager,id,cells:{key:'base'|'own'}}] }
+
+async function buildApps(cfg, hosts) {
+  const tags = [...new Set(Object.values(hosts).flatMap((h) => h.tags || []))].sort();
+  const [base, ...rest] = await Promise.all(['base.json', ...ROLES.map((r) => `${r}.json`), ...tags.map((t) => `tags/${t}.json`)]
+    .map((f) => loadPackageFile(cfg, 'main', f)));
+  const columns = [...ROLES.map((r) => ({ key: r, label: r, kind: 'role' })), ...tags.map((t) => ({ key: t, label: `タグ: ${t}`, kind: 'tag' }))];
+  const files = Object.fromEntries(columns.map((c, i) => [c.key, rest[i]]));
+  const rows = new Map();
+  const add = (m, id, key, how) => {
+    const k = `${m}:${id.toLowerCase()}`;
+    if (!rows.has(k)) rows.set(k, { manager: m, id, cells: {} });
+    rows.get(k).cells[key] = how;
+  };
+  for (const m of MANAGERS) {
+    for (const id of base[m] || []) for (const r of ROLES) add(m, id, r, 'base');
+    for (const c of columns) for (const id of files[c.key][m] || []) add(m, id, c.key, 'own');
+  }
+  return { columns, rows: [...rows.values()] };
+}
+
+function coverage(manager, id) {
+  const key = INSTALLED_KEY[manager] || manager;
+  let want = 0, have = 0;
+  for (const r of ROWS) {
+    if (!r.desired || !r.report?.packages?.[key]) continue;
+    if (!r.desired[manager].some((x) => x.toLowerCase() === id.toLowerCase())) continue;
+    want++;
+    if (r.report.packages[key].some((p) => p.id.toLowerCase() === id.toLowerCase())) have++;
+  }
+  return { want, have };
+}
+
+function renderApps() {
+  if (!APPS) return;
+  const mf = $('f-manager').value, q = $('f-app').value.trim().toLowerCase();
+  const cols = APPS.columns;
+  const head = `<thead><tr><th>パッケージ</th>${cols.map((c) => `<th class="col">${esc(c.label)}</th>`).join('')}<th class="col">導入済み</th></tr></thead>`;
+  let body = '';
+  for (const m of MANAGERS) {
+    if (mf && mf !== m) continue;
+    const rows = APPS.rows.filter((r) => r.manager === m && (!q || r.id.toLowerCase().includes(q)))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (!rows.length) continue;
+    body += `<tr class="group"><th colspan="${cols.length + 2}">${m}${m === 'local' ? '（自作 choco パッケージ）' : ''} · ${rows.length} 件</th></tr>`;
+    body += rows.map((r) => {
+      const cells = cols.map((c) => {
+        const how = r.cells[c.key];
+        return `<td class="cell">${how ? `<i class="mark ${how === 'base' ? 'base' : ''}" title="${how === 'base' ? 'base で導入' : `${esc(c.label)} で追加`}"></i>` : ''}</td>`;
+      }).join('');
+      const cov = coverage(m, r.id);
+      const covHtml = cov.want ? `<span class="${cov.have === cov.want ? 'cov-full' : 'cov-part'}">${cov.have} / ${cov.want}</span>` : '—';
+      return `<tr><td class="mono">${esc(r.id)}</td>${cells}<td class="cell mono">${covHtml}</td></tr>`;
+    }).join('');
+  }
+  $('matrix').innerHTML = head + `<tbody>${body || `<tr><td colspan="${cols.length + 2}" class="empty">条件に合うアプリはありません</td></tr>`}</tbody>`;
+}
+$('f-manager').addEventListener('change', renderApps);
+$('f-app').addEventListener('input', renderApps);
+
+// ---- 権限とポリシー ----
+const PERM_LABELS = [
+  ['loginUser', '利用するユーザー'],
+  ['adminAccount', '管理者'],
+  ['machineStage', 'マシン段'],
+  ['userStage', 'ユーザー段'],
+  ['tailnet', 'Tailnet'],
+  ['reach', '届く範囲'],
+  ['secrets', '秘密情報'],
+  ['reboot', '再起動'],
+];
+
+function renderPerms(rolesDoc, hosts) {
+  const count = (r) => Object.values(hosts).filter((h) => h.role === r).length;
+  $('roles').innerHTML = ROLES.filter((r) => rolesDoc.roles[r]).map((r) => {
+    const def = rolesDoc.roles[r], p = def.permissions;
+    return `<article class="rolecard">
+      <h2>${esc(def.label)} <span class="mono">${r} · ${count(r)} 台</span></h2>
+      <p>${esc(def.summary)}</p>
+      <dl>${PERM_LABELS.map(([k, label]) => `<dt>${label}</dt><dd>${esc(p[k] ?? '—')}</dd>`).join('')}
+        <dt>LGPO</dt><dd>${(p.lgpoLayers || []).map((l) => `<span class="pill t-idle">${esc(l)}</span>`).join(' ')}</dd>
+      </dl>
+    </article>`;
+  }).join('');
+}
+
+// ---- グループポリシー（fleet/lgpo/<layer>.txt、LGPO.exe /parse 形式） ----
+const SCOPE_LABEL = { Computer: 'コンピューターの構成', User: 'ユーザーの構成' };
+const HIVE = { Computer: 'HKLM', User: 'HKCU' };
+let GPO = null; // { layers, roleLayers, items, values }
+let gpoOpen = null;
+
+// 1 項目 = 構成 / キー / 値名 / 操作（DWORD:1, SZ:x, DELETE, DELETEALLVALUES など）。
+// 直前の "; <gpedit のパス>" をポリシーの場所、";! 文" を注記として項目に付ける。
+function parseLgpo(text, layer) {
+  const items = [];
+  let path = null, note = null, buf = [], raw = [];
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) continue;
+    if (t.startsWith(';!')) { note = t.slice(2).trim(); raw.push(t); continue; }
+    if (t.startsWith(';')) {
+      const p = t.slice(1).trim();
+      if (p.includes('>')) { path = p; raw = [t]; note = null; }
+      continue;
+    }
+    buf.push(t); raw.push(t);
+    if (buf.length < 4) continue;
+    const [scope, key, valueName, action] = buf;
+    const i = action.indexOf(':');
+    items.push({
+      layer, scope, key, valueName, action,
+      type: i < 0 ? action : action.slice(0, i),
+      data: i < 0 ? '' : action.slice(i + 1),
+      path: (path || '').split('>').map((s) => s.trim()).filter(Boolean),
+      note, raw: raw.join('\n'),
+    });
+    buf = []; raw = [];
+  }
+  return items;
+}
+
+// キー＋値名ごとにまとめ、ロールごとに最後に流れる層の値を勝ちとする
+function buildGpoValues(items, layers, roleLayers) {
+  const values = new Map();
+  for (const it of items) {
+    const k = `${it.scope}|${it.key.toLowerCase()}|${it.valueName.toLowerCase()}`;
+    if (!values.has(k)) values.set(k, { k, scope: it.scope, key: it.key, valueName: it.valueName, path: it.path, byLayer: {} });
+    values.get(k).byLayer[it.layer] = it;
+  }
+  for (const v of values.values()) {
+    v.byRole = {};
+    for (const r of ROLES) {
+      const ls = (roleLayers[r] || []).filter((l) => v.byLayer[l]);
+      if (!ls.length) continue;
+      const win = v.byLayer[ls[ls.length - 1]];
+      v.byRole[r] = { item: win, overridden: ls.length > 1 && win.action !== v.byLayer[ls[0]].action };
+    }
+    v.first = v.byLayer[layers.find((l) => v.byLayer[l])];
+    v.notes = [...new Set(Object.values(v.byLayer).map((i) => i.note).filter(Boolean))];
+  }
+  return [...values.values()];
+}
+
+async function loadGpo(cfg, rolesDoc) {
+  const roleLayers = Object.fromEntries(ROLES.map((r) => [r, rolesDoc.roles[r]?.permissions.lgpoLayers || []]));
+  const layers = [...new Set(['base', ...Object.values(roleLayers).flat()])];
+  const base = cfg.fleetBase.replace('{branch}', 'main') + 'lgpo/';
+  const texts = await Promise.all(layers.map(async (l) => {
+    try { const res = await fetch(`${base}${l}.txt`, { cache: 'no-store' }); return res.ok ? res.text() : ''; } catch { return ''; }
+  }));
+  const items = layers.flatMap((l, i) => parseLgpo(texts[i], l));
+  return { layers, roleLayers, items, values: buildGpoValues(items, layers, roleLayers) };
+}
+
+function gpoValueRow(v, ncol) {
+  const f = v.first;
+  const cells = ROLES.map((r) => {
+    const e = v.byRole[r];
+    if (!e) return '<td class="cell"></td>';
+    const mark = `<i class="mark ${e.item.layer === 'base' ? 'base' : ''}" title="${esc(e.item.layer)} の層"></i>`;
+    return `<td class="cell">${mark}${e.overridden ? `<span class="ov">${esc(e.item.action)}</span>` : ''}</td>`;
+  }).join('');
+  const open = gpoOpen === v.k;
+  const row = `<tr class="value" tabindex="0" data-k="${esc(v.k)}" aria-expanded="${open}">
+    <td class="mono"><span class="vn">${esc(v.valueName)}</span></td>
+    <td class="mono reg"><span class="hive">${HIVE[v.scope] || esc(v.scope)}\\</span>${esc(v.key)}</td>
+    <td class="mono">${f.data !== '' ? `<span class="type">${esc(f.type)}:</span>${esc(f.data)}` : `<span class="pill t-warn">${esc(f.type)}</span>`}</td>
+    ${cells}</tr>`;
+  if (!open) return row;
+  const boxes = GPO.layers.filter((l) => v.byLayer[l]).map((l) => `<div class="rawbox">
+      <div class="rawhead"><span>fleet/lgpo/<span class="mono">${esc(l)}.txt</span></span><button type="button" class="copy" data-layer="${esc(l)}">コピー</button></div>
+      <pre>${esc(v.byLayer[l].raw).replace(/^(;.*)$/gm, '<span class="c">$1</span>')}</pre></div>`).join('');
+  return row + `<tr class="raw"><td colspan="${ncol}"><div class="rawgrid">${boxes}</div></td></tr>`;
+}
+
+function renderGpo() {
+  if (!GPO) return;
+  const scopeF = $('g-scope').value, roleF = $('g-role').value, q = $('g-q').value.trim().toLowerCase();
+  const list = GPO.values.filter((v) => (!scopeF || v.scope === scopeF) && (!roleF || v.byRole[roleF]) &&
+    (!q || [v.path.join(' '), v.key, v.valueName].some((s) => s.toLowerCase().includes(q))));
+  const ncol = 3 + ROLES.length;
+  const head = `<thead><tr><th>ポリシー / 値名</th><th>レジストリ キー</th><th>値</th>${ROLES.map((r) => `<th class="col">${r}</th>`).join('')}</tr></thead>`;
+  let body = '';
+  for (const scope of ['Computer', 'User']) {
+    const inScope = list.filter((v) => v.scope === scope);
+    if (!inScope.length) continue;
+    body += `<tr class="scope"><th colspan="${ncol}">${SCOPE_LABEL[scope]} <span class="mono">(${scope})</span></th></tr>`;
+    const cats = new Map();
+    for (const v of inScope) {
+      const cat = v.path.slice(1, -1).join(' > ') || '—';
+      const pol = v.path[v.path.length - 1] || v.valueName;
+      if (!cats.has(cat)) cats.set(cat, new Map());
+      if (!cats.get(cat).has(pol)) cats.get(cat).set(pol, []);
+      cats.get(cat).get(pol).push(v);
+    }
+    for (const [cat, pols] of [...cats].sort(([a], [b]) => a.localeCompare(b, 'ja'))) {
+      body += `<tr class="cat"><th colspan="${ncol}">${cat.split(' > ').map(esc).join('<span class="sep">›</span>')}</th></tr>`;
+      for (const [pol, vals] of pols) {
+        const notes = [...new Set(vals.flatMap((v) => v.notes))];
+        body += `<tr class="policy"><td colspan="${ncol}"><span class="name">${esc(pol)}</span>${notes.map((n) => `<span class="note">注: ${esc(n)}</span>`).join('')}</td></tr>`;
+        body += vals.map((v) => gpoValueRow(v, ncol)).join('');
+      }
+    }
+  }
+  $('gpo').innerHTML = head + `<tbody>${body || `<tr><td colspan="${ncol}" class="empty">${GPO.items.length ? '条件に合うポリシーはありません' : 'fleet/lgpo のポリシーを読み込めませんでした'}</td></tr>`}</tbody>`;
+  const policies = new Set(list.map((v) => v.path.join('>'))).size;
+  $('gpo-summary').textContent = `${policies} ポリシー・${list.length} 値（全 ${GPO.values.length} 値）。層: ` +
+    GPO.layers.map((l) => `${l} ${GPO.items.filter((i) => i.layer === l).length} 項目`).join(' / ');
+}
+
+$('gpo').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.copy');
+  if (btn) {
+    const v = GPO.values.find((x) => x.k === gpoOpen);
+    try { await navigator.clipboard.writeText(v.byLayer[btn.dataset.layer].raw); btn.textContent = 'コピーしました'; }
+    catch { getSelection().selectAllChildren(btn.closest('.rawbox').querySelector('pre')); btn.textContent = '選択しました'; }
+    return;
+  }
+  const tr = e.target.closest('tr.value'); if (!tr) return;
+  gpoOpen = gpoOpen === tr.dataset.k ? null : tr.dataset.k;
+  renderGpo();
+});
+$('gpo').addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr.value')) { e.preventDefault(); e.target.click(); }
+});
+for (const id of ['g-scope', 'g-role']) $(id).addEventListener('change', renderGpo);
+$('g-q').addEventListener('input', renderGpo);
+
+(async () => {
+  try {
+    const cfg = await loadConfig();
+    const [hosts, branches, reportDoc] = await Promise.all([
+      getJson(cfg.fleetBase.replace('{branch}', 'main') + 'hosts.json'),
+      loadBranches(cfg),
+      getJson(cfg.reportsUrl),
+    ]);
+    ROWS = await buildRows(cfg, hosts, branches, reportDoc);
+    APPS = await buildApps(cfg, hosts);
+    $('f-manager').innerHTML += MANAGERS.filter((m) => APPS.rows.some((r) => r.manager === m))
+      .map((m) => `<option value="${m}">${m}</option>`).join('');
+    renderApps();
+    const rolesDoc = await getJson(cfg.fleetBase.replace('{branch}', 'main') + 'roles.json', true);
+    if (rolesDoc) {
+      renderPerms(rolesDoc, hosts);
+      GPO = await loadGpo(cfg, rolesDoc);
+      renderGpo();
+    } else {
+      $('roles').innerHTML = '<p class="lead">fleet/roles.json が見つかりません。</p>';
+    }
+    $('generated').textContent = new Date(reportDoc.generatedAt || Date.now()).toLocaleString('ja-JP');
+    $('sha-main').textContent = short(branches.main);
+    $('sha-release').textContent = short(branches.release);
+    if (cfg.sample) {
+      $('notice').hidden = false;
+      $('notice').textContent = 'サンプルデータを表示しています。管理サーバーに config.json を置くと実際の報告に切り替わります。';
+    }
+    render();
+  } catch (e) {
+    $('notice').hidden = false;
+    $('notice').dataset.kind = 'error';
+    $('notice').textContent = `データを読み込めませんでした（${e.message}）。管理サーバーが動いているか、config.json の URL を確認してください。`;
+    $('rows').innerHTML = `<tr><td colspan="7" class="empty">表示できる端末がありません</td></tr>`;
+  }
+})();
+</script>

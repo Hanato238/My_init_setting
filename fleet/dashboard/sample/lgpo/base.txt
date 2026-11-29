@@ -1,0 +1,36 @@
+; LGPO text  layer: base（全端末）
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > Windows Update for Business > 品質更新プログラムを受け取るタイミングを選択する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate
+DeferQualityUpdates
+DWORD:1
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > Windows Update for Business > 品質更新プログラムを受け取るタイミングを選択する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate
+DeferQualityUpdatesPeriodInDays
+DWORD:3
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > エンドユーザー エクスペリエンスの管理 > アクティブ時間中に更新による自動再起動をオフにする
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate
+SetActiveHours
+DWORD:1
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > エンドユーザー エクスペリエンスの管理 > アクティブ時間中に更新による自動再起動をオフにする
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate
+ActiveHoursStart
+DWORD:8
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > エンドユーザー エクスペリエンスの管理 > アクティブ時間中に更新による自動再起動をオフにする
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate
+ActiveHoursEnd
+DWORD:23
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > データの収集とプレビュー ビルド > 診断データを許可する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\DataCollection
+AllowTelemetry
+DWORD:1

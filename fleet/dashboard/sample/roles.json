@@ -1,0 +1,57 @@
+{
+  "roles": {
+    "private": {
+      "label": "私用兼開発PC",
+      "summary": "自分が普段使う PC。制限はかけず、開発ツールを揃える。",
+      "permissions": {
+        "loginUser": "自分（ローカル管理者）",
+        "adminAccount": "自分",
+        "machineStage": "SYSTEM・起動5分後＋6時間ごと",
+        "userStage": "ログオン時に本人の権限で実行（npm / uv / cargo・エイリアス・MCP）",
+        "tailnet": "自分の Tailnet（ブラウザログイン・自分所有）",
+        "reach": "自分の端末すべて",
+        "secrets": "bws から手動同期（-SyncSecrets）",
+        "reboot": "自動再起動しない",
+        "lgpoLayers": [
+          "base"
+        ]
+      }
+    },
+    "remote": {
+      "label": "常時稼働の開発サーバー",
+      "summary": "無人で動かし続け、Tailnet 経由で SSH / Orca / RDP から使う。管理サーバーも同居。",
+      "permissions": {
+        "loginUser": "自分（ローカル管理者）",
+        "adminAccount": "自分",
+        "machineStage": "SYSTEM・起動5分後＋6時間ごと",
+        "userStage": "ログオン時に本人の権限で実行（npm / uv / cargo・エイリアス・MCP）",
+        "tailnet": "自分の Tailnet。lending Tailnet へは 443 番だけを共有",
+        "reach": "自分の端末すべて（lending からは 443 番のみ受ける）",
+        "secrets": "bws から手動同期（-SyncSecrets）",
+        "reboot": "自動再起動しない。Windows Update は深夜のみ",
+        "lgpoLayers": [
+          "base",
+          "remote"
+        ]
+      }
+    },
+    "lending": {
+      "label": "貸出PC",
+      "summary": "貸出先の利用者が標準ユーザーで使う。設定変更を封じ、返却ごとに利用者を作り直す。",
+      "permissions": {
+        "loginUser": "固定名の標準ユーザー（返却時に -ResetLending で作り直し）",
+        "adminAccount": "管理用ローカル管理者（利用者に非開示・端末ごとに別パスワード）",
+        "machineStage": "SYSTEM・起動5分後＋6時間ごと",
+        "userStage": "なし（共通設定はデフォルトユーザーのレジストリで配る）",
+        "tailnet": "lending Tailnet（認証キーで参加・タグなし）",
+        "reach": "管理サーバーの 443 番のみ。lending 同士は遮断",
+        "secrets": "置かない",
+        "reboot": "自動再起動しない",
+        "lgpoLayers": [
+          "base",
+          "lending"
+        ]
+      }
+    }
+  }
+}
