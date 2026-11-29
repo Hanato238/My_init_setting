@@ -393,11 +393,31 @@ footer { color: var(--muted); font-size: 12px; }
         <ol>
           <li>変更を main に push する。検証用 PC（ring = main）が取り込む</li>
           <li>検証用 PC で問題がないことを確かめる（管理画面で「同期済み」になるか、ログを見る）</li>
-          <li>release ブランチを main へ <b>fast-forward</b> で進める（昇格）</li>
+          <li>release ブランチを、検証用 PC が適用した SHA（管理画面、または state.json の <code>appliedSha</code>）まで <b>fast-forward</b> で進める（昇格）。main の先頭ではなくこの SHA を使うのは、検証のあとに main が進んでいても、確かめていないコミットを流さないため</li>
           <li>release の PC が次の定期実行（6 時間ごと）で取り込む</li>
         </ol>
-        <p>問題があれば <b>revert</b> のコミットで戻します。ただし、アプリのダウングレードは自動では起きません。削除は <code>-Prune</code> で行います。</p>
-        <div class="note">fast-forward と revert の具体的な git コマンドは情報源に書かれていないため、ここには載せていません。</div>
+
+        <p>はじめに release ブランチを作ります（1 回だけ）。</p>
+  <pre><code>git fetch origin
+  git push origin origin/main:refs/heads/release</code></pre>
+
+        <p><b>昇格</b>（<code>&lt;SHA&gt;</code> は検証用 PC が適用した SHA）:</p>
+  <pre><code>git fetch origin
+  git log --oneline origin/release..&lt;SHA&gt;   # 昇格する内容を確かめる
+  git push origin &lt;SHA&gt;:release            # fast-forward でなければ push が拒否される</code></pre>
+        <p><code>--force</code> は使いません。release に直接コミットもしません。release はいつも main の過去のどこかを指すようにします。</p>
+
+        <p><b>revert</b>（戻す）: 直すのはいつも main です。</p>
+        <ul>
+          <li>まだ昇格していないとき: main で revert して push する。検証用 PC が取り込む</li>
+          <li>昇格済みのとき: 同じく main で revert し、検証用 PC で確かめてから、その revert コミットを上の手順で昇格する</li>
+          <li>急ぐとき: 昇格のあと、各 PC で <code>Start-Setup.ps1 -Update</code> を実行して待たずに反映する</li>
+        </ul>
+  <pre><code>git switch main
+  git pull --ff-only
+  git revert &lt;SHA&gt;      # マージコミットなら -m 1 を付ける
+  git push origin main</code></pre>
+        <div class="note">アプリのダウングレードは自動では起きません。削除は <code>-Prune</code> で行います。<code>fleet/hosts.json</code> は ring に関係なく main から読むので、台帳の変更は昇格を待たずにすぐ全 PC に効きます。</div>
 
         <h3>今すぐ反映する</h3>
   <pre><code># 登録済みなら、マシン段を今すぐ動かし、終わるのを待ってユーザー段も流す
