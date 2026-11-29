@@ -156,6 +156,44 @@ pre .c { color: var(--muted); }
 .copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 footer { color: var(--muted); font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) { .tile, tbody tr.row { transition: background-color .12s, border-color .12s; } }
+/* 使い方タブ（.usage の中だけに効く） */
+.tabpanel[hidden] { display: none; }
+.usage { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+.usage .utitle { font-size: 20px; margin: 0 0 4px; font-weight: 700; text-wrap: balance; }
+.usage .uhead p { margin: 0; color: var(--muted); }
+.usage .toc { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; font-size: 14px; }
+.usage .toc b { display: block; font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .04em; margin-bottom: 4px; }
+.usage .toc ol { margin: 0; padding-left: 1.4em; display: grid; gap: 2px; }
+.usage .toc a { color: var(--accent); text-decoration: none; }
+.usage .toc a:hover { text-decoration: underline; }
+@media (min-width: 880px) {
+  .usage { grid-template-columns: 220px minmax(0, 1fr); gap: 20px 32px; align-items: start; }
+  .usage .uhead { grid-column: 1 / -1; }
+  .usage .toc { position: sticky; top: 16px; }
+}
+.usage .ubody { display: grid; gap: 20px; min-width: 0; }
+.usage section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; min-width: 0; scroll-margin-top: 16px; }
+.usage h2 { font-size: 19px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); text-wrap: balance; }
+.usage h3 { font-size: 15.5px; margin: 20px 0 4px; }
+.usage p { margin: 8px 0; }
+.usage ul, .usage ol { margin: 8px 0; padding-left: 1.4em; }
+.usage li { margin: 2px 0; }
+.usage a { color: var(--accent); }
+.usage code { font-family: var(--font-mono); font-size: 13px; background: var(--code-bg); border-radius: 4px; padding: 1px 5px; }
+.usage pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 10px 14px; overflow-x: auto; max-width: 100%; font-size: 13px; line-height: 1.6; overflow-wrap: normal; }
+.usage pre code { background: none; padding: 0; font-size: 13px; white-space: pre; }
+.usage .note, .usage .todo, .usage .ok, .usage .warn { border-radius: 6px; padding: 8px 12px; margin: 10px 0; font-size: 14px; border-left: 4px solid var(--tone); background: var(--tone-bg); color: var(--fg); }
+.usage .note { --tone: var(--accent); --tone-bg: var(--code-bg); }
+.usage .ok { --tone: var(--ok); --tone-bg: var(--ok-bg); }
+.usage .warn { --tone: var(--warn); --tone-bg: var(--warn-bg); }
+.usage .todo { --tone: var(--bad); --tone-bg: var(--bad-bg); }
+.usage .pill { padding: 0 8px; }
+.usage .tablebox { border-radius: 6px; max-width: 100%; margin: 8px 0; background: none; }
+.usage table { min-width: 0; font-size: 14px; }
+.usage th, .usage td { padding: 7px 12px; }
+.usage tr:last-child td { border-bottom: 0; }
+.usage th { font-size: 12.5px; letter-spacing: 0; white-space: normal; background: var(--bg); }
+.usage td code { white-space: normal; }
 </style>
 
 <div class="wrap">
@@ -173,6 +211,7 @@ footer { color: var(--muted); font-size: 12px; }
     <button type="button" class="tab" role="tab" id="tab-hosts" data-tab="hosts" aria-controls="panel-hosts" aria-selected="true">端末</button>
     <button type="button" class="tab" role="tab" id="tab-apps" data-tab="apps" aria-controls="panel-apps" aria-selected="false">インストールするアプリ</button>
     <button type="button" class="tab" role="tab" id="tab-perms" data-tab="perms" aria-controls="panel-perms" aria-selected="false">権限とポリシー</button>
+    <button type="button" class="tab" role="tab" id="tab-usage" data-tab="usage" aria-controls="panel-usage" aria-selected="false">使い方</button>
   </nav>
 
   <section class="tabpanel" id="panel-hosts" role="tabpanel" aria-labelledby="tab-hosts">
@@ -234,6 +273,296 @@ footer { color: var(--muted); font-size: 12px; }
     </div>
     <div class="tablebox"><table class="gpo" id="gpo"></table></div>
     <footer id="gpo-summary"></footer>
+  </section>
+
+  <section class="tabpanel" id="panel-usage" role="tabpanel" aria-labelledby="tab-usage" hidden>
+  <div class="usage">
+    <div class="uhead">
+      <h2 class="utitle">PC管理の使い方</h2>
+      <p>複数の Windows PC（private / remote / lending）を、このリポジトリを正として自動で最新に保つ仕組みの使い方です。管理者本人向け。</p>
+    </div>
+
+    <nav class="toc" aria-label="目次">
+      <b>目次</b>
+      <ol>
+        <li><a href="#u-overview">全体像</a></li>
+        <li><a href="#u-first">はじめて PC を管理に入れる</a></li>
+        <li><a href="#u-daily">日々の運用</a></li>
+        <li><a href="#u-updater">自動更新スクリプトの動き</a></li>
+        <li><a href="#u-dashboard">管理画面の見方</a></li>
+        <li><a href="#u-trouble">困ったとき</a></li>
+        <li><a href="#u-todo">まだできていないこと</a></li>
+      </ol>
+    </nav>
+
+    <div class="ubody">
+      <section id="u-overview">
+        <h2>1. 全体像</h2>
+        <div class="ok"><b>LLM（AI）は使いません。</b>設定も更新も、PowerShell・タスクスケジューラ（Windows 標準機能）・winget / choco だけで動きます。適用するかどうかは、SHA の比較と経過時間という決まった規則だけで判断します。</div>
+
+        <h3>プル型</h3>
+        <p>構成の正は GitHub のリポジトリ（My_init_setting）です。各 PC が自分で GitHub に最新のコミットを確かめに行き、変わっていれば取ってきて適用します。こちらから各 PC に押し込む仕組みではありません。</p>
+
+        <h3>ロール（PC の種類）</h3>
+        <div class="tablebox"><table>
+          <tr><th>ロール</th><th>意味</th></tr>
+          <tr><td><code>private</code></td><td>私用兼開発 PC。開発ツールを入れる</td></tr>
+          <tr><td><code>remote</code></td><td>常時稼働の開発サーバー。開発ツールは private と同じ（<code>Set-ServerMode.ps1 -Mode On</code> も適用）</td></tr>
+          <tr><td><code>lending</code></td><td>貸出 PC。ユーザー段は動かない。必要なアプリはタグで足す</td></tr>
+        </table></div>
+
+        <h3>リング（どのブランチに追従するか）</h3>
+        <div class="tablebox"><table>
+          <tr><th>リング</th><th>意味</th></tr>
+          <tr><td><code>main</code></td><td>検証用の PC 1 台（private）が追従する</td></tr>
+          <tr><td><code>release</code></td><td>それ以外の PC が追従する。main で確かめたものだけを昇格させる</td></tr>
+        </table></div>
+
+        <h3>入れるアプリの決まり方</h3>
+        <p>各 PC に入るアプリは <code>fleet/packages/base.json</code> + <code>&lt;role&gt;.json</code> + <code>tags/&lt;tag&gt;.json</code> を合わせたものです。ホスト名ごとのロール・リング・タグは <code>fleet/hosts.json</code> に書きます。</p>
+
+        <h3>2 段の自動更新</h3>
+        <ul>
+          <li><b>マシン段</b>: SYSTEM 権限で動く。winget / choco / 自作パッケージ（local）の導入、remote の ServerMode</li>
+          <li><b>ユーザー段</b>: ログオン時に本人の権限で動く。npm / uv / cargo、PowerShell モジュール、エイリアス、MCP 設定。private / remote のみ</li>
+        </ul>
+      </section>
+
+      <section id="u-first">
+        <h2>2. はじめて PC を管理に入れる</h2>
+        <p>管理者として開いた PowerShell で、次の 3 段階を順に行います。</p>
+
+        <h3>手順 1: <code>fleet/hosts.json</code> に登録する</h3>
+        <p>この PC のホスト名（<code>$env:COMPUTERNAME</code>）を、ロール・リング・タグ付きで書き足して、GitHub の main に push します。未登録のホストには何も適用されず、レポートだけ作られます。</p>
+  <pre><code>{
+    "PRV-01": { "role": "private", "ring": "main",    "tags": [] },
+    "LEND-01": { "role": "lending", "ring": "release", "tags": ["bartender"] }
+  }</code></pre>
+        <p>ホスト名の付け方は PRV-xx（private）/ RMT-xx（remote）/ LEND-xx（lending）が決まりです。<code>tags</code> はパッケージを足すためのもので、Tailscale のタグとは関係ありません。</p>
+
+        <h3>手順 2: <code>Start-Setup.ps1</code> で初回セットアップ</h3>
+  <pre><code># ローカルのコピーから
+  Set-ExecutionPolicy Bypass -Scope Process -Force
+  .\Start-Setup.ps1
+
+  # 実行内容だけ確認する
+  .\Start-Setup.ps1 -DryRun</code></pre>
+        <p>新規 PC ではリモートから直接実行する書き方もあります（<code>windows/README.md</code> に記載）。</p>
+  <pre><code>iex (iwr "https://raw.githubusercontent.com/hanato238/My_init_setting/main/windows/Start-Setup.ps1")</code></pre>
+        <p>その他のスイッチ: <code>-IncludeOffice</code>、<code>-IncludeLocalApps</code>、<code>-Clinic</code>（貸出用の互換指定）、<code>-SyncSecrets</code>、<code>-Prune</code>、<code>-Force</code>。</p>
+
+        <h3>手順 3: <code>Register-Updater.ps1</code> で自動更新を登録</h3>
+  <pre><code>cd &lt;このリポジトリ&gt;\windows
+  Set-ExecutionPolicy Bypass -Scope Process -Force
+  .\updater\Register-Updater.ps1 -DryRun   # 行う内容の確認
+  .\updater\Register-Updater.ps1 -RunNow   # 登録して、マシン段をすぐ1回動かす
+  Get-ScheduledTask -TaskPath '\PCManagement\' | Format-Table TaskName, State</code></pre>
+        <p>登録は何度実行しても同じ結果になります。Windows PowerShell 5.1（<code>powershell.exe</code>）の管理者で実行します。</p>
+
+        <div class="todo"><span class="pill t-bad">未実装</span> USB の <code>Setup.cmd</code> による全自動導入（ホスト名の選択・Tailscale 参加・初回適用まで自動）は <b>フェーズ 6</b> で、まだありません。今は上の 3 手順を手でやります。</div>
+      </section>
+
+      <section id="u-daily">
+        <h2>3. 日々の運用</h2>
+
+        <h3>アプリの追加と削除</h3>
+        <p><code>fleet/packages/</code> の JSON を編集して push します。形式は次のとおりです（キーは省略できます）。</p>
+  <pre><code>{"winget":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}</code></pre>
+        <div class="tablebox"><table>
+          <tr><th>書く場所</th><th>効く PC</th></tr>
+          <tr><td><code>fleet/packages/base.json</code></td><td>全ロール共通</td></tr>
+          <tr><td><code>fleet/packages/private.json</code></td><td>private</td></tr>
+          <tr><td><code>fleet/packages/remote.json</code></td><td>remote（今は private.json と同じ内容を重複して持つ）</td></tr>
+          <tr><td><code>fleet/packages/lending.json</code></td><td>lending（今は空）</td></tr>
+          <tr><td><code>fleet/packages/tags/&lt;tag&gt;.json</code></td><td>hosts.json でそのタグを付けた PC（今あるのは <code>bartender.json</code> のみ）</td></tr>
+        </table></div>
+        <ul>
+          <li><code>winget</code> / <code>choco</code> には ID を書く。<code>local</code> は <code>windows/installer/packages/local/</code> の自作パッケージ ID</li>
+          <li><code>bartender</code> は <code>tags/bartender.json</code> 専用。private に <code>-IncludeLocalApps</code> を付けても入らない。必要な PC には hosts.json で <code>bartender</code> タグを付ける</li>
+          <li><b>削除</b>は、一覧から消しただけでは実機から消えない。自動更新スクリプトには今のところ削除が入っていない（フェーズ 4・5）。消したいときは手動で <code>Start-Setup.ps1 -Prune</code>（先に <code>-Prune -DryRun</code> で確認）</li>
+          <li><code>-Prune</code> は、前回の記録に載っていて今の一覧に無いものだけが対象。初回は記録だけで削除しない</li>
+        </ul>
+  <pre><code>Start-Setup.ps1 -Prune -DryRun   # 何が消えるか確認
+  Start-Setup.ps1 -Prune           # 1件ずつ y/N を確認して削除
+  Start-Setup.ps1 -Prune -Force    # 確認なしで一括</code></pre>
+
+        <h3>ロールとタグの変更</h3>
+        <p><code>fleet/hosts.json</code> の該当ホストの <code>role</code> / <code>ring</code> / <code>tags</code> を書き換えて push します。自動更新スクリプトは、これらが前回から変わったことも「適用する条件」に入れているので、release の PC でも次の実行で反映されます。</p>
+
+        <h3>main で検証して、release へ昇格する</h3>
+        <ol>
+          <li>変更を main に push する。検証用 PC（ring = main）が取り込む</li>
+          <li>検証用 PC で問題がないことを確かめる（管理画面で「同期済み」になるか、ログを見る）</li>
+          <li>release ブランチを main へ <b>fast-forward</b> で進める（昇格）</li>
+          <li>release の PC が次の定期実行（6 時間ごと）で取り込む</li>
+        </ol>
+        <p>問題があれば <b>revert</b> のコミットで戻します。ただし、アプリのダウングレードは自動では起きません。削除は <code>-Prune</code> で行います。</p>
+        <div class="note">fast-forward と revert の具体的な git コマンドは情報源に書かれていないため、ここには載せていません。</div>
+
+        <h3>今すぐ反映する</h3>
+  <pre><code># 登録済みなら、マシン段を今すぐ動かし、終わるのを待ってユーザー段も流す
+  Start-Setup.ps1 -Update
+
+  # 登録して、マシン段をすぐ1回動かす
+  .\updater\Register-Updater.ps1 -RunNow
+
+  # マシン段のタスクだけ手で起こす
+  Start-ScheduledTask -TaskPath '\PCManagement\' -TaskName MachineUpdate</code></pre>
+        <p><code>Start-Setup.ps1 -Update</code> は SHA に関係なく適用します（<code>force-next-run</code> を置いてタスクを起こします）。未登録の PC では従来どおりの更新になります。</p>
+
+        <h3><code>-DryRun</code>（変更せずに確かめる）</h3>
+  <pre><code>Start-Setup.ps1 -DryRun
+  Start-Setup.ps1 -Update -DryRun
+  .\updater\Register-Updater.ps1 -DryRun
+  .\updater\Invoke-MachineUpdate.ps1 -DryRun
+  .\updater\Invoke-UserUpdate.ps1 -DryRun
+  .\installer\Install-Apps.ps1 -Role private -DryRun</code></pre>
+        <p><code>Invoke-MachineUpdate.ps1 -DryRun</code> は GitHub は読みますが、zip は取らず、このコピーで各スクリプトを <code>-DryRun</code> 実行し、レポートを画面に出します（state・outbox・ログは書きません）。</p>
+
+        <h3>導入するアプリを手元で確かめる（<code>Install-Apps.ps1</code>）</h3>
+        <div class="tablebox"><table>
+          <tr><th>パラメータ</th><th>意味</th></tr>
+          <tr><td><code>-Role private|remote|lending</code></td><td>ロール。<code>-Profile</code> より優先</td></tr>
+          <tr><td><code>-Tags a,b</code></td><td>足すタグ（<code>fleet/packages/tags/</code> のファイル名）</td></tr>
+          <tr><td><code>-Scope Machine|User|All</code></td><td>Machine は winget / choco / local、User は npm / uv / cargo と PowerShell モジュール。既定は All</td></tr>
+          <tr><td><code>-Only winget,choco,npm,uv,cargo</code></td><td>指定した種類だけ実行</td></tr>
+          <tr><td><code>-Profile Default|Clinic</code></td><td>互換用。Default は private、Clinic は <code>-Role lending -Tags bartender</code> と同じ</td></tr>
+          <tr><td><code>-Update -DryRun -IncludeLocalApps -Prune -Force</code></td><td>それぞれスイッチ</td></tr>
+        </table></div>
+  <pre><code>.\installer\Install-Apps.ps1 -Role lending -Tags bartender -DryRun
+  .\installer\Install-Apps.ps1 -Role private -Scope Machine -Update</code></pre>
+      </section>
+
+      <section id="u-updater">
+        <h2>4. 自動更新スクリプトの動き</h2>
+        <p>タスクスケジューラの <code>\PCManagement\</code> フォルダに 2 つのタスクが入ります。起動するのは <code>C:\ProgramData\PCManagement\bin\</code> のコピーで、マシン段が適用のたびに新しい版へ置き換えます（スクリプト自身も更新されます）。</p>
+
+        <div class="tablebox"><table>
+          <tr><th>段</th><th>スクリプト</th><th>いつ・誰の権限で</th></tr>
+          <tr><td>マシン段</td><td><code>Invoke-MachineUpdate.ps1</code></td><td>SYSTEM。起動の 5 分後と 6 時間ごと。全ロール</td></tr>
+          <tr><td>ユーザー段</td><td><code>Invoke-UserUpdate.ps1</code></td><td>全ユーザーのログオン時（1 分後）に本人の権限で。private / remote のみ</td></tr>
+        </table></div>
+
+        <h3>マシン段の流れ</h3>
+        <ol>
+          <li>GitHub の main の <code>fleet/hosts.json</code> から、自分のホスト名の role / ring / tags を読む（未登録なら適用せず、レポートだけ作る）</li>
+          <li>ring のブランチ（main / release）の最新 SHA を GitHub API で取る</li>
+          <li>次のどれかなら適用する。どれでもなければレポートだけ
+            <ul>
+              <li>SHA が前回適用したものと違う</li>
+              <li>hosts.json の role / ring / tags が前回と違う</li>
+              <li>前回の全適用から <b>24 時間</b>以上経った（ドリフト補正）</li>
+            </ul>
+          </li>
+          <li>適用: <code>archive/&lt;sha&gt;.zip</code> を <code>repo\&lt;sha&gt;\</code> に展開し、<code>Install-Apps.ps1 -Role &lt;role&gt; -Tags &lt;tags&gt; -Scope Machine -Update -IncludeLocalApps</code> を流す。remote なら <code>Set-ServerMode.ps1 -Mode On</code> も</li>
+          <li>レポートを作る。送信先が未設定か送れなければ <code>outbox\</code> に溜める（送信はフェーズ 3 で、今は溜めるだけ）</li>
+        </ol>
+        <p>自動再起動はしません。<code>Invoke-MachineUpdate.ps1</code> の他のパラメータ: <code>-Force</code>（SHA や経過時間に関係なく適用）、<code>-HostName</code>、<code>-DataRoot</code>。</p>
+
+        <h3>ユーザー段の流れ</h3>
+        <p>マシン段が最後に適用したコミットを使い、<code>Install-Apps.ps1 -Scope User -Update</code>（npm / uv / cargo、PowerShell モジュール）、<code>Set-Aliases.ps1</code>、<code>Set-McpServers.ps1</code> を流します。適用コミットが変わったか、前回から 24 時間以上経ったときだけ動きます。</p>
+        <div class="warn"><code>Set-Aliases.ps1</code> は、管理者として動いているときだけ流します（標準ユーザーでは UAC を求めてしまうので飛ばす）。必要なら <code>Start-Setup.ps1 -Aliases</code> を手で実行します。</div>
+
+        <h3>ファイルの場所</h3>
+        <div class="tablebox"><table>
+          <tr><th>パス</th><th>中身</th></tr>
+          <tr><td><code>C:\ProgramData\PCManagement\state.json</code></td><td>前回適用した SHA・日時・role / ring / tags</td></tr>
+          <tr><td><code>C:\ProgramData\PCManagement\repo\&lt;sha&gt;\</code></td><td>適用したコミット（今回と前回の 2 つを残す）</td></tr>
+          <tr><td><code>C:\ProgramData\PCManagement\bin\</code></td><td>タスクが起動するスクリプトのコピー</td></tr>
+          <tr><td><code>C:\ProgramData\PCManagement\logs\update-YYYYMMDD.log</code></td><td>マシン段のログ（30 日で削除）</td></tr>
+          <tr><td><code>C:\ProgramData\PCManagement\outbox\</code></td><td>未送信のレポート</td></tr>
+          <tr><td><code>C:\ProgramData\PCManagement\config.json</code></td><td><code>{ "reportUrl": "" }</code>（フェーズ 3 で送信先を書く）</td></tr>
+          <tr><td><code>%LOCALAPPDATA%\PCManagement\logs\user-update-YYYYMMDD.log</code></td><td>ユーザー段のログ（30 日で削除）</td></tr>
+          <tr><td><code>%LOCALAPPDATA%\PCManagement\user-state.json</code></td><td>ユーザー段の前回実行</td></tr>
+        </table></div>
+        <p><code>C:\ProgramData\PCManagement\</code> は SYSTEM と Administrators だけが書けます（Users は読み取りのみ）。標準ユーザーが置いたファイルを SYSTEM が実行しないようにするためです。そのためユーザー段のログと状態は <code>%LOCALAPPDATA%</code> 側にあります。</p>
+
+        <h3>ログの見方</h3>
+  <pre><code>Get-Content "C:\ProgramData\PCManagement\logs\update-$(Get-Date -Format yyyyMMdd).log" -Tail 40 -Wait
+  Get-Content C:\ProgramData\PCManagement\state.json
+  Get-ScheduledTaskInfo -TaskPath '\PCManagement\' -TaskName MachineUpdate   # LastRunTime / LastTaskResult (0)
+  Get-Content "$env:LOCALAPPDATA\PCManagement\logs\user-update-$(Get-Date -Format yyyyMMdd).log" -Tail 40</code></pre>
+        <ul>
+          <li>適用したとき: <code>Decision: apply=True (first-run)</code>（初回）/ <code>(sha-changed)</code> → <code>Applied &lt;sha&gt;</code></li>
+          <li>何も変わらないとき: <code>Decision: apply=False (up-to-date)</code>。レポートだけ outbox に増える</li>
+        </ul>
+
+        <h3>登録の解除</h3>
+  <pre><code>.\updater\Register-Updater.ps1 -Unregister
+  # 状態・ログ・outbox も消すなら
+  Remove-Item C:\ProgramData\PCManagement -Recurse -Force</code></pre>
+        <p><code>-Unregister</code> は 2 つのタスクを消すだけで、<code>C:\ProgramData\PCManagement\</code> は残ります。</p>
+      </section>
+
+      <section id="u-dashboard">
+        <h2>5. 管理画面の見方</h2>
+        <p>管理画面「PC 同期ボード」は <code>fleet/dashboard/index.html</code> です。<b>閲覧専用</b>で、報告と GitHub 上の hosts.json・パッケージ JSON を突き合わせて、ズレを表示します。</p>
+        <div class="warn"><span class="pill t-warn">試作</span> 今は <code>fleet/dashboard/sample/</code> のサンプルデータで動きます。実際の報告を受ける管理サーバーはフェーズ 3 で、まだありません。</div>
+
+        <h3>ほかの 3 つのタブ</h3>
+        <ul>
+          <li><b>端末</b>: 端末ごとの状態、ロール / リング、適用コミット、最終報告、不足、失敗。状態のタイルを押すと絞り込み。行を押すと不足パッケージと失敗内容が開く</li>
+          <li><b>インストールするアプリ</b>: ロールとタグごとのアプリ一覧（base + ロール + タグ。main の fleet/packages）。「導入済み」は、入れるべき端末のうち報告で確認できた台数</li>
+          <li><b>権限とポリシー</b>: ロールごとのアカウント・実行権限・ネットワークの届く範囲と、適用するローカル グループ ポリシー（LGPO）の層（<code>fleet/roles.json</code> と <code>fleet/lgpo/</code>）</li>
+        </ul>
+
+        <h3>状態の意味</h3>
+        <div class="tablebox"><table>
+          <tr><th>状態</th><th>意味（画面のコードから）</th></tr>
+          <tr><td><span class="pill t-ok">同期済み</span></td><td>下のどれにも当てはまらない</td></tr>
+          <tr><td><span class="pill t-bad">台帳に未登録</span></td><td>hosts.json に無いホストから報告が来ている</td></tr>
+          <tr><td><span class="pill t-bad">報告なし</span></td><td>台帳にあるが、報告が 1 件も無い</td></tr>
+          <tr><td><span class="pill t-bad">報告途絶</span></td><td>最後の報告から 24 時間を超えた</td></tr>
+          <tr><td><span class="pill t-bad">失敗あり</span></td><td>報告に失敗した項目がある</td></tr>
+          <tr><td><span class="pill t-warn">未適用</span></td><td>適用した SHA が、その ring のブランチの最新 SHA と違う</td></tr>
+          <tr><td><span class="pill t-warn">不足あり</span></td><td>入れるべきアプリが、報告された導入済み一覧に無い</td></tr>
+          <tr><td><span class="pill t-warn">再起動待ち</span></td><td>報告で再起動待ちになっている</td></tr>
+        </table></div>
+        <p>端末の報告は 6 時間ごとです。「不足あり」の照合は、報告に含まれる種類（今は winget / choco）だけで、npm 等は照合しません。</p>
+      </section>
+
+      <section id="u-trouble">
+        <h2>6. 困ったとき</h2>
+        <p>情報源に書かれている確認方法だけを載せます。</p>
+        <div class="tablebox"><table>
+          <tr><th>様子</th><th>確かめること</th></tr>
+          <tr><td>何も適用されない</td><td>ホスト名（<code>$env:COMPUTERNAME</code>）が <code>fleet/hosts.json</code> に登録されているか。未登録なら適用せずレポートだけ作る。<code>.\updater\Invoke-MachineUpdate.ps1 -DryRun</code> で何が起きるか見られる</td></tr>
+          <tr><td>push したのに反映されない</td><td>ring が合っているか（release の PC は release の SHA を見る）。待たずに <code>Start-Setup.ps1 -Update</code> か <code>Start-ScheduledTask</code> で起こす。ログが <code>apply=True (sha-changed)</code> になり、state.json の <code>appliedSha</code> が変わる</td></tr>
+          <tr><td>タスクの結果を知りたい</td><td><code>Get-ScheduledTaskInfo</code> の <code>LastTaskResult</code> が 0 か。<code>Start-Setup.ps1 -Update</code> はタスクが 0 以外で終わると、ログの場所を示して失敗する</td></tr>
+          <tr><td>タスクの設定を確かめたい</td><td><code>taskschd.msc</code> の <code>PCManagement</code> フォルダ。MachineUpdate は「起動時（5 分遅延）」と「6 時間ごと」、UserUpdate は「ログオン時（全ユーザー）」。<code>(Get-ScheduledTask -TaskPath '\PCManagement\' -TaskName MachineUpdate).Principal</code> の UserId が SYSTEM</td></tr>
+          <tr><td>フォルダの権限を確かめたい</td><td><code>icacls C:\ProgramData\PCManagement</code>（SYSTEM・Administrators フル、Users 読み取りだけ）</td></tr>
+          <tr><td>winget が SYSTEM から見えない</td><td>outbox のレポートの <code>packages.winget</code> / <code>packages.choco</code> に入れたアプリが並ぶか</td></tr>
+          <tr><td>ユーザー段が動いたか</td><td>サインアウト → サインインして 1 分ほど待ち、<code>user-update-YYYYMMDD.log</code> を見る</td></tr>
+          <tr><td>choco 未導入で <code>-Only choco</code> が失敗</td><td>choco 自体は winget の <code>Chocolatey.Chocolatey</code> で入るため、choco が無い環境で単体使用すると失敗する</td></tr>
+          <tr><td>自動更新自体をテストしたい</td><td><code>Invoke-Pester -Path windows/updater/tests</code>（Pester 5）</td></tr>
+        </table></div>
+      </section>
+
+      <section id="u-todo">
+        <h2>7. まだできていないこと</h2>
+        <p>実装順（<code>windows/FLEET.md</code>）のうち、フェーズ 1・2 と管理画面の試作までができています。フェーズ 3 以降は<b>未実装</b>です。</p>
+        <div class="tablebox"><table>
+          <tr><th>フェーズ</th><th>内容</th><th>状態</th></tr>
+          <tr><td>1</td><td>定義の移行（パッケージ JSON 化・hosts.json・Install-Apps.ps1 のロール対応）</td><td><span class="pill t-ok">できた</span></td></tr>
+          <tr><td>2</td><td>自動更新スクリプト（マシン段 / ユーザー段・タスク登録・ログ・main / release 追従）</td><td><span class="pill t-warn">できた（実機は未検証）</span></td></tr>
+          <tr><td>3</td><td>管理サーバー（remote 機）とダッシュボードへの報告送信</td><td><span class="pill t-bad">未実装</span></td></tr>
+          <tr><td>4</td><td>WAU 許可リスト、choco 自作パッケージのサーバー配信化</td><td><span class="pill t-bad">未実装</span></td></tr>
+          <tr><td>5</td><td>LGPO 層（base / remote / lending）の適用</td><td><span class="pill t-bad">未実装</span></td></tr>
+          <tr><td>6</td><td>USB 導入（<code>Setup.cmd</code>・ホスト名選択・Tailnet ごとの参加）</td><td><span class="pill t-bad">未実装</span></td></tr>
+          <tr><td>7</td><td>lending 仕上げ（Tailnet 共有と ACL、利用者アカウント、<code>-ResetLending</code>）</td><td><span class="pill t-bad">未実装</span></td></tr>
+        </table></div>
+
+        <h3>既知の制限</h3>
+        <ul>
+          <li>個々のアプリの導入失敗は、レポートの「失敗」には出ない</li>
+          <li>outbox は送信先が無いため、レポートが溜まり続ける</li>
+          <li>実機では未検証。まず検証用 PC（private、ring = main）で確かめてから広げる（手順は <code>windows/updater/README.md</code>）</li>
+          <li>自動更新スクリプトに、<code>-Prune</code> 相当の自動削除・WAU・LGPO はまだ入っていない</li>
+          <li><code>Start-Setup.ps1 -ResetLending</code> はまだ無い</li>
+        </ul>
+      </section>
+    </div>
+  </div>
   </section>
 </div>
 
@@ -439,7 +768,7 @@ $('rows').addEventListener('keydown', (e) => {
 for (const id of ['f-role', 'f-tailnet']) $(id).addEventListener('change', renderTable);
 
 // ---- タブ ----
-const TABS = ['hosts', 'apps', 'perms'];
+const TABS = ['hosts', 'apps', 'perms', 'usage'];
 function showTab(name) {
   if (!TABS.includes(name)) name = 'hosts';
   for (const t of TABS) {
@@ -459,6 +788,14 @@ document.querySelector('.tabs').addEventListener('keydown', (e) => {
   showTab(next); $(`tab-${next}`).focus();
 });
 showTab(location.hash.slice(1));
+
+// 使い方の目次: ハッシュは変えず、このタブの中で節へスクロールする
+document.querySelector('.usage .toc').addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#"]'); if (!a) return;
+  const sec = $(a.getAttribute('href').slice(1)); if (!sec) return;
+  e.preventDefault();
+  sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+});
 
 // ---- インストールするアプリ ----
 const ROLES = ['private', 'remote', 'lending'];
