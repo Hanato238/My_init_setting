@@ -68,7 +68,7 @@ function Add-Result([string]$Script, [string]$Status, [string]$Message) {
     $script:results += @{ Script = $Script; Status = $Status; Message = $Message }
 }
 
-function Invoke-Script([string]$Name, [string]$Path, [hashtable]$Params, [bool]$SupportsDryRun = $true) {
+function Invoke-Script([string]$Name, [string]$Path, [hashtable]$Params, [bool]$SupportsDryRun = $true, [scriptblock]$Runner = $null) {
     if ($null -eq $Params) { $Params = @{} }
     if (-not (Test-Path $Path)) {
         Add-Result $Name 'WARN' 'script not found, skipped'
@@ -82,12 +82,39 @@ function Invoke-Script([string]$Name, [string]$Path, [hashtable]$Params, [bool]$
     }
     Write-Host "`n=== Running: $Name ===" -ForegroundColor Cyan
     try {
-        & $Path @Params
+        if ($Runner) { & $Runner } else { & $Path @Params }
         Add-Result $Name 'OK' ''
     } catch {
         Add-Result $Name 'ERR' $_.Exception.Message
         Write-Warning "Error in ${Name}: $_"
     }
+}
+
+# --- Auto-update scripts (updater\Register-Updater.ps1) ---
+$updaterTaskPath = '\PCManagement\'
+
+function Test-UpdaterRegistered {
+    if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) { return $false }
+    return [bool](Get-ScheduledTask -TaskPath $updaterTaskPath -TaskName 'MachineUpdate' -ErrorAction SilentlyContinue)
+}
+
+# Runs the machine stage task now, so it applies as SYSTEM exactly as on schedule.
+# A task cannot take arguments per run, so force-next-run (in the admin-only data
+# folder) tells it to apply even when the ring has not moved. Waits for the task and
+# shows the tail of its log.
+function Invoke-UpdaterTaskAndWait {
+    $dataRoot = Join-Path $env:ProgramData 'PCManagement'
+    $logFile  = Join-Path $dataRoot ("logs\update-{0}.log" -f (Get-Date -Format 'yyyyMMdd'))
+    Set-Content -Path (Join-Path $dataRoot 'force-next-run') -Value (Get-Date -Format o)
+    Start-ScheduledTask -TaskPath $updaterTaskPath -TaskName 'MachineUpdate'
+    Write-Host "Started task ${updaterTaskPath}MachineUpdate (SYSTEM). Waiting for it to finish..." -ForegroundColor Cyan
+    Start-Sleep -Seconds 5
+    while ((Get-ScheduledTask -TaskPath $updaterTaskPath -TaskName 'MachineUpdate').State -in 'Running', 'Queued') {
+        Start-Sleep -Seconds 10
+    }
+    $info = Get-ScheduledTaskInfo -TaskPath $updaterTaskPath -TaskName 'MachineUpdate'
+    if (Test-Path $logFile) { Get-Content $logFile -Tail 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray } }
+    if ($info.LastTaskResult -ne 0) { throw "MachineUpdate task exited with $($info.LastTaskResult); see $logFile" }
 }
 
 # Settings subcommands: when any settings switch is specified, run only those scripts
@@ -123,6 +150,34 @@ if ($Clinic) {
     Add-Result 'Set-McpServers.ps1'         'WARN' 'skipped (not required for Clinic)'
     Invoke-Script 'Set-WindowsSettings.ps1' "$PSScriptRoot\settings\Set-WindowsSettings.ps1"  @{ DryRun = $DryRun }
     Invoke-Script 'Set-Workspace.ps1'       "$PSScriptRoot\settings\Set-Workspace.ps1"        @{} -SupportsDryRun $false
+} elseif ($Update -and (Test-UpdaterRegistered)) {
+    # The auto-update scripts (updater\) are registered: run both stages now instead
+    # of the old Install-Apps / Aliases / MCP sequence. The rest is not part of the
+    # stages yet and runs as before.
+    $machineState = Join-Path $env:ProgramData 'PCManagement\state.json'
+    $updaterRole  = ''
+    if (Test-Path $machineState) {
+        try { $updaterRole = [string](Get-Content $machineState -Raw | ConvertFrom-Json).role } catch { }
+    }
+    if ($Prune)            { Add-Result 'Install-Apps.ps1 -Prune' 'WARN' 'not supported by the auto-update scripts, skipped' }
+    if ($IncludeLocalApps) { Add-Result '-IncludeLocalApps' 'WARN' 'the machine stage always installs the local apps of the role' }
+    if ($DryRun) {
+        # -DryRun runs the stages from this checkout without touching the tasks.
+        Invoke-Script 'Invoke-MachineUpdate.ps1' "$PSScriptRoot\updater\Invoke-MachineUpdate.ps1" @{ DryRun = $true; Force = $true }
+    } else {
+        Invoke-Script 'MachineUpdate (task)' "$PSScriptRoot\updater\Invoke-MachineUpdate.ps1" @{} -Runner { Invoke-UpdaterTaskAndWait }
+    }
+    Invoke-Script 'Invoke-UserUpdate.ps1' "$PSScriptRoot\updater\Invoke-UserUpdate.ps1" @{ DryRun = $DryRun; Force = $true }
+    if ($updaterRole -eq 'lending') {
+        Add-Result 'Initialize-Security.ps1' 'WARN' 'skipped (not required for lending)'
+        Add-Result 'Setup-Wsl.ps1'           'WARN' 'skipped (not required for lending)'
+    } else {
+        if ($SyncSecrets) {
+            Invoke-Script 'Initialize-Security.ps1' "$PSScriptRoot\installer\Initialize-Security.ps1" @{ DryRun = $DryRun }
+        }
+        Invoke-Script 'Setup-Wsl.ps1'        "$PSScriptRoot\installer\Setup-Wsl.ps1"           @{ Update = $true; DryRun = $DryRun }
+    }
+    Invoke-Script 'Set-WindowsSettings.ps1' "$PSScriptRoot\settings\Set-WindowsSettings.ps1"  @{ DryRun = $DryRun }
 } elseif ($Update) {
     $savedProfile = if (Test-Path $profileFile) { (Get-Content $profileFile -Raw).Trim() } else { '' }
     $isClinic     = $savedProfile -eq 'Clinic'

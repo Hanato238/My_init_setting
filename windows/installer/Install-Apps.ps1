@@ -2,7 +2,8 @@
       [switch]$Prune, [switch]$Force,
       [ValidateSet('winget', 'choco', 'npm', 'uv', 'cargo')][string[]]$Only = @(),
       [ValidateSet('private', 'remote', 'lending')][string]$Role = '',
-      [string[]]$Tags = @())
+      [string[]]$Tags = @(),
+      [ValidateSet('Machine', 'User', 'All')][string]$Scope = 'All')
 
 Set-ExecutionPolicy Bypass -Scope Process -Force
 
@@ -130,8 +131,18 @@ $currentLists = @{
 }
 
 # When -Only is omitted, every manager runs (unchanged default behavior).
+# -Scope splits the run for the auto-update scripts (windows/updater/): Machine is the
+# SYSTEM stage (winget, choco and packages\local), User is the per-user logon stage
+# (npm, uv, cargo and the PowerShell modules). All (default) runs both, as before.
 $allManagers    = 'winget', 'choco', 'npm', 'uv', 'cargo'
+$scopeManagers  = @{ Machine = @('winget', 'choco'); User = @('npm', 'uv', 'cargo'); All = $allManagers }
 $activeManagers = if ($Only.Count -gt 0) { $Only } else { $allManagers }
+$activeManagers = @($activeManagers | Where-Object { $_ -in $scopeManagers[$Scope] })
+
+function Get-SkipReason([string]$Manager) {
+    if ($Only.Count -gt 0 -and $Only -notcontains $Manager) { return 'not in -Only list' }
+    return "not in -Scope $Scope"
+}
 
 # --- winget ---
 if ($activeManagers -contains 'winget') {
@@ -161,7 +172,7 @@ if ($activeManagers -contains 'winget') {
     }
     Write-Host "$wingetAction via Winget has been finished"
 } else {
-    Write-Host "Skipping winget (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping winget ($(Get-SkipReason 'winget'))." -ForegroundColor DarkGray
 }
 
 # Refresh PATH and nvm env vars so subsequent commands can find nvm/choco
@@ -245,12 +256,13 @@ if ($activeManagers -contains 'choco') {
         Write-Host "Skipping local apps (use -IncludeLocalApps to install bartender/orca)." -ForegroundColor DarkGray
     }
 } else {
-    Write-Host "Skipping choco (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping choco ($(Get-SkipReason 'choco'))." -ForegroundColor DarkGray
 }
 
 # --- PowerShell modules ---
 # Not tied to a specific package manager, so it only runs on a full (no -Only) run.
-if ($Only.Count -eq 0) {
+# Installed with -Scope CurrentUser, so it belongs to the User scope.
+if ($Only.Count -eq 0 -and $Scope -ne 'Machine') {
     Write-Host "$(if ($Update) { 'Updating' } else { 'Installing' }) PowerShell modules..." -ForegroundColor Cyan
     if ($DryRun) {
         if ($Update) {
@@ -270,7 +282,8 @@ if ($Only.Count -eq 0) {
         Register-SecretVault -Name LocalStore -ModuleName Microsoft.PowerShell.SecretStore -DefaultVault
     }
 } else {
-    Write-Host "Skipping PowerShell modules (only runs on a full, non -Only run)." -ForegroundColor DarkGray
+    $reason = if ($Only.Count -gt 0) { 'only runs on a full, non -Only run' } else { "not in -Scope $Scope" }
+    Write-Host "Skipping PowerShell modules ($reason)." -ForegroundColor DarkGray
 }
 
 if ($activeManagers -contains 'npm') {
@@ -301,7 +314,7 @@ if ($activeManagers -contains 'npm') {
         }
     }
 } else {
-    Write-Host "Skipping Node.js/npm (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping Node.js/npm ($(Get-SkipReason 'npm'))." -ForegroundColor DarkGray
 }
 
 # --- uv tool packages ---
@@ -322,7 +335,7 @@ if ($activeManagers -contains 'uv') {
         }
     }
 } else {
-    Write-Host "Skipping uv (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping uv ($(Get-SkipReason 'uv'))." -ForegroundColor DarkGray
 }
 
 # --- cargo packages ---
@@ -352,7 +365,7 @@ if ($activeManagers -contains 'cargo') {
         }
     }
 } else {
-    Write-Host "Skipping cargo (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping cargo ($(Get-SkipReason 'cargo'))." -ForegroundColor DarkGray
 }
 
 # --- Reconcile: remove packages dropped from the lists ---

@@ -18,6 +18,11 @@
 
 ## 決定事項
 
+### 設計方針
+- 設定・更新の処理は **PowerShell・Windows 標準機能（タスクスケジューラ等）・winget / choco のみ**で行い、**LLM（AI）は使わない**。
+  判断は SHA の比較と経過時間など、決まった規則だけで行う。
+- 各PCで動く適用の仕組みは「**自動更新スクリプト**」と呼ぶ（AI と紛らわしい旧表記は使わない）。
+
 ### 端末と台帳
 - ロールは **private**（私用兼開発）/ **remote**（常時稼働の開発サーバー、ServerMode 適用、開発ツールは private と同じ）/ **lending**（貸出）。既存 Clinic は lending ＋タグ（bartender 等）に統合。
 - 台帳 `fleet/hosts.json`: ホスト名 → `role` / `ring` / `tags`（tags はパッケージ追加用で、Tailscale のタグとは無関係）。未登録ホストは適用せず報告のみ。命名規則 PRV-xx / RMT-xx / LEND-xx。
@@ -28,7 +33,7 @@
 - 構成の正は **公開 GitHub リポジトリ**（My_init_setting）。各PCは GitHub API でブランチの最新 SHA を確認→変化時に zip 取得（両 Tailnet 共通、Tailnet を経由しない）。Git の手動導入は不要。秘密・IP・個人情報は置かない。
 - ring は2段: 検証用PC1台（private）は `main`、それ以外は `release`。昇格は release を fast-forward、戻しは revert（アプリのダウングレードは自動では起きない。削除は -Prune）。
 
-### 適用エージェント（2段）
+### 自動更新スクリプト（2段）
 - **マシン段**（SYSTEM、全ロール）: 起動5分後＋6時間ごと。SHA 変化時に本適用、無変化ならレポートのみ。1日1回は無条件に本適用してドリフト補正。
   内容: winget/choco マシンスコープ導入・削除、`packages/local` 自作パッケージ、LGPO、マシン設定、WAU 許可リスト生成、レポート送信。
 - **ユーザー段**（ログオン時、本人権限、private / remote のみ）: npm/uv/cargo・エイリアス・MCP。
@@ -65,7 +70,7 @@
 
 ## 実装順（private 1台＝検証用PCで動かしてから広げる）
 1. 定義の移行: パッケージ一覧の JSON 化、`fleet/hosts.json`、Install-Apps.ps1 のロール対応（挙動は今と同じ）
-2. エージェント: マシン段／ユーザー段への分割、タスク登録、ローカルログ、main/release 追従
+2. 自動更新スクリプト: マシン段／ユーザー段への分割、タスク登録、ローカルログ、main/release 追従
 3. 管理サーバー＋ダッシュボード（remote 機）
 4. WAU 許可リスト、choco 自作パッケージのサーバー配信化
 5. LGPO 層（base / remote / lending）
@@ -77,7 +82,7 @@
 - `windows/installer/Install-Apps.ps1`、`windows/installer/packages/*.ps1` → `fleet/packages/*.json`
 - `windows/installer/packages/local/bartender/tools/chocolateyInstall.ps1`（`Resolve-BartenderAsset` をサーバー URL＋sha256 に）
 - `windows/settings/Set-ServerMode.ps1`・`Set-WindowsSettings.ps1`（マシン段／LGPO との切り分け）
-- 新規: `fleet/hosts.json`、`fleet/lgpo/*.txt`、エージェント本体、管理サーバー、ダッシュボード HTML、USB 用 `Setup.cmd`
+- 新規: `fleet/hosts.json`、`fleet/lgpo/*.txt`、自動更新スクリプト本体（`windows/updater/`）、管理サーバー、ダッシュボード HTML、USB 用 `Setup.cmd`
 - Tailscale の ACL（2 Tailnet 分）は管理画面側。内容は docs に記録する
 
 ## 検証
@@ -92,3 +97,19 @@
 - bartender は `fleet/packages/tags/bartender.json` 専用。Default（private）に `-IncludeLocalApps` を付けても入らない。必要な端末は hosts.json で bartender タグを付ける。
 - `remote.json` は `private.json` と同じ内容。重複は許容する（dev タグへの集約はしない）。
 - 管理画面（`fleet/dashboard/`）は、パッケージ一覧と hosts.json に加えて `fleet/roles.json`（ロールごとの権限の説明と `lgpoLayers`）と `fleet/lgpo/<layer>.txt`（`LGPO.exe /parse` 形式。各項目の前に gpedit のパスを `;` コメントで書き、注記は `;!`）を読む。今は `fleet/dashboard/sample/` のサンプルで動く。
+
+## 決定の追記（フェーズ2・自動更新スクリプト）
+- 本体は `windows/updater/`。手順と確認方法は [updater/README.md](updater/README.md)。
+  - `Invoke-MachineUpdate.ps1`（マシン段）、`Invoke-UserUpdate.ps1`（ユーザー段）、`Register-Updater.ps1`（タスク登録・`-Unregister`）
+  - 判断ロジック（適用要否・未登録判定・レポート組み立て・outbox）は `UpdaterCore.psm1` に分け、`tests/` の Pester で確かめる。
+- GitHub の参照先（所有者・リポジトリ名）は `UpdaterCore.psm1` の1か所。API は未認証で、1回の実行で使うのはブランチ SHA の取得1回だけ。
+- 適用する条件は「ring の SHA が変わった」「hosts.json の role / ring / tags が変わった」「前回の全適用から24時間以上」のいずれか。
+  hosts.json は main から読むので、release の端末では台帳の変更が ring の SHA に現れないため、台帳の変化も条件に入れた。
+- `C:\ProgramData\PCManagement\` は継承を切り、SYSTEM・Administrators だけが書ける（Users は読み取りのみ）。
+  既定の ProgramData の権限では標準ユーザーがファイルを置けて、それを SYSTEM が実行しうるため。
+  このためユーザー段のログと状態は `%LOCALAPPDATA%\PCManagement\` に置く。
+- タスクは `bin\` のコピーを起動し、マシン段が適用のたびに新しいコミットの版で置き換える（自動更新スクリプト自身も更新される）。
+- 各スクリプト（Install-Apps.ps1 等）は子プロセスの PowerShell で動かす。手で実行したときと同じく、1つの文のエラーで全体が止まらない。
+- `Start-Setup.ps1 -Update` は、登録済みならマシン段のタスクを「今すぐ実行」（`force-next-run` を置いて SHA に関係なく適用）し、
+  終わるのを待ってユーザー段を本人の権限で流す。Setup-Wsl・Set-WindowsSettings・`-SyncSecrets` は段に入っていないので従来どおり続けて流す。
+- フェーズ2では、`-Prune` 相当の自動削除と WAU・LGPO はまだ段に入れていない（フェーズ4・5）。
