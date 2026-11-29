@@ -1,5 +1,7 @@
 # Windows セットアップ ROADMAP — Update 機能追加
 
+> 複数台への一括適用・自律更新（private / remote / lending）の設計は [FLEET.md](FLEET.md) に移した。
+
 ## 決定済み設計方針
 
 | 項目 | 決定 |
@@ -272,7 +274,7 @@ Orca が SSH で起動するプロセスにも同じキーを見せるため、�
 |------|------|------|
 | 1 | `.devcontainer` が無いディレクトリの既定を sbx → 汎用コンテナ（`claude-sandbox` イメージ = テンプレートの Dockerfile、コンテナ名はディレクトリ名と同名）へ。devcontainer と同じく zellij で起動。sbx は `-Sbx` 明示時のみ | 実装済み（Windows ホストでの動作確認待ち） |
 | 2 | Ubuntu ホストへ移植（`ubuntu/wsl-setup/set_aliases.sh` の `claude` / `sbxcc`。ホスト env は `~/.secrets`）。compose の `${USERPROFILE}` マウントを OS 非依存に | 未着手 |
-| 3 | sbx 撤去（`-Sbx`、`Get-SbxSandboxes`、`winget-packages.ps1` の `Docker.sbx`、`sbxcc`、関連ドキュメント） | 未着手 |
+| 3 | sbx 撤去（`-Sbx`、`Get-SbxSandboxes`、`fleet/packages/private.json`・`remote.json` の `Docker.sbx`、`sbxcc`、関連ドキュメント） | 未着手 |
 
 汎用コンテナは sbx と違いネットワーク制限が無い（隔離はマウントしたディレクトリのみ）。
 

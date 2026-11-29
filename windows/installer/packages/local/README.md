@@ -6,8 +6,8 @@ Chocolatey コミュニティリポジトリに公開されていない、社内
 
 ## インストール方法
 
-`Install-Apps.ps1 -IncludeLocalApps` を指定すると、このフォルダ配下の各パッケージを
-`choco pack` でその場ビルドし、一時ローカルフィード（`$env:TEMP\choco-local-feed`）から
+`Install-Apps.ps1 -IncludeLocalApps` を指定すると、パッケージ一覧（`fleet/packages/*.json`）の
+`local` キーに載っているパッケージを `choco pack` でその場ビルドし、一時ローカルフィード（`$env:TEMP\choco-local-feed`）から
 `choco install` する。デフォルト（`-IncludeLocalApps` なし）ではスキップされる。
 
 ```powershell

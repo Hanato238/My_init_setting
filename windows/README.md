@@ -2,6 +2,8 @@
 
 PowerShell を使って Windows 11 の開発環境を一括構築するためのスクリプト群。
 
+複数台（private / remote / lending）への一括適用・自律更新の設計は [FLEET.md](FLEET.md) を参照。
+
 ## エントリーポイント
 
 PowerShell を**管理者として**起動してから実行する:
@@ -34,7 +36,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 
 #### パッケージ整合（prune）
 
-`-Prune` を付けると、`installer/packages/*.ps1` から**削除した**パッケージを実機からアンインストールする。
+`-Prune` を付けると、パッケージ一覧（`fleet/packages/*.json`）から**削除した**パッケージを実機からアンインストールする。
 
 **仕組み**
 
@@ -47,7 +49,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 **運用フロー**
 
 ```powershell
-# 1. 不要になったパッケージを installer/packages/choco-packages.ps1 等から削除
+# 1. 不要になったパッケージを fleet/packages/private.json 等から削除
 # 2. 何が消えるか確認
 Start-Setup.ps1 -Prune -DryRun
 # 3. 実行（各パッケージごとに y/N を確認）
@@ -145,6 +147,24 @@ Chocolatey 経由でアプリを一括インストールし、npm でグロー�
 & .\installer\Install-Apps.ps1 -Only choco,npm
 ```
 
+**パッケージ一覧（ロール別 JSON）:**
+
+導入対象はリポジトリルートの `fleet/packages/` に JSON で置く。形式は
+`{"winget":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}`（キーは省略可）で、
+`base.json` ＋ `<role>.json` ＋ `tags/<tag>.json` を合成したものが導入対象になる。
+`local` は `installer/packages/local/` の自作パッケージ ID で、`-IncludeLocalApps` 指定時だけ導入する。
+
+| 指定 | 合成されるファイル |
+|------|-----------------|
+| `-Role private` | base + private |
+| `-Role remote` | base + remote（中身は private と同じ） |
+| `-Role lending -Tags bartender` | base + lending + tags/bartender |
+| `-Profile Default`（または未指定） | `-Role private` と同じ（互換用） |
+| `-Profile Clinic` | `-Role lending -Tags bartender` と同じ（互換用） |
+
+`-Role` を指定した場合は `-Profile` より優先する。ホスト名 → ロールの台帳は `fleet/hosts.json`
+（フェーズ1では参照する処理はまだ無い）。
+
 Chocolatey 自体は winget（`Chocolatey.Chocolatey`）経由でインストールされるため、
 `-Only choco` を choco 未インストールの環境で単体使用すると失敗する。
 
@@ -170,7 +190,7 @@ Chocolatey 自体は winget（`Chocolatey.Chocolatey`）経由でインストー
 
 **cargo パッケージ:**
 
-`installer/packages/cargo-packages.ps1` に定義する。現在は空。`cargo install` はネイティブ依存の
+`fleet/packages/*.json` の `cargo` キーに定義する。現在は空。`cargo install` はネイティブ依存の
 リンクに MSVC リンカ（Visual Studio Build Tools）が要り、それ無しでは失敗するため、唯一の利用者だった
 `bws` はビルド済みバイナリを配る `packages/local/bws`（下記）へ移した。`Rustlang.Rustup` は
 将来用に winget リストへ残してある。

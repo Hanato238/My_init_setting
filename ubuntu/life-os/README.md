@@ -37,7 +37,7 @@ life-os/
 
 ### 1. 事前準備
 
-- Windows側に gcloud SDK をインストール（`windows/installer/packages/choco-packages.ps1` の `gcloudsdk`、または `choco install gcloudsdk`）
+- Windows側に gcloud SDK をインストール（`fleet/packages/private.json` の `Google.CloudSDK`（winget）、または `choco install gcloudsdk`）
 - `gcloud init` と `gcloud auth login` でログイン
 - `config/vm-config.json` を編集し、`projectId` をプレースホルダーから実際の値に置き換える
 - （任意）Tailscale認証も自動化したい場合は、Tailscale管理コンソール（Settings > Keys）で auth key を発行しておく

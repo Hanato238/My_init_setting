@@ -1,16 +1,12 @@
-﻿$wingetPackages = @(
-    "Chocolatey.Chocolatey",
-    "Google.Chrome",
-    "Google.GoogleDrive",
+{
+  "winget": [
     "Google.CloudSDK",
     "MSYS2.MSYS2",
-    "Git.Git",
     "GitHub.cli",
     "Microsoft.WSL.PreRelease",
     "Canonical.Ubuntu.2404",
     "Docker.DockerDesktop",
     "Docker.DockerCLI",
-    "Tailscale.Tailscale",
     "Docker.sbx",
     "Google.AntigravityCLI",
     "Rustlang.Rustup",
@@ -19,7 +15,31 @@
     "Bitwarden.Bitwarden",
     "Bitwarden.CLI",
     "Telegram.TelegramDesktop",
-    "Microsoft.WindowsTerminal",
     "DEVCOM.JetBrainsMonoNerdFont",
     "JGraph.Draw"
-)
+  ],
+  "choco": [
+    "bitwarden-chrome",
+    "spacedesk-server",
+    "python39",
+    "python310",
+    "python312",
+    "jq",
+    "ngrok",
+    "wireshark",
+    "procmon",
+    "pdf24"
+  ],
+  "local": [],
+  "npm": [
+    "@anthropic-ai/claude-code",
+    "@anthropic-ai/sdk",
+    "@google/clasp",
+    "@googleworkspace/cli",
+    "@line/liff"
+  ],
+  "uv": [
+    "notebooklm-mcp-cli"
+  ],
+  "cargo": []
+}

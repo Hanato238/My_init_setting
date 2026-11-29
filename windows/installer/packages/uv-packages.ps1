@@ -1,3 +1,0 @@
-$uvToolPackages = @(
-    "notebooklm-mcp-cli"
-)
