@@ -98,31 +98,28 @@ function Test-UpdaterRegistered {
     return [bool](Get-ScheduledTask -TaskPath $updaterTaskPath -TaskName 'MachineUpdate' -ErrorAction SilentlyContinue)
 }
 
-# Runs the machine stage task now, so it applies as SYSTEM exactly as on schedule.
-# A task cannot take arguments per run, so force-next-run (in the admin-only data
-# folder) tells it to apply even when the ring has not moved. Waits for the task and
-# shows the tail of its log.
-function Invoke-UpdaterTaskAndWait {
-    $dataRoot = Join-Path $env:ProgramData 'PCManagement'
-    $logFile  = Join-Path $dataRoot ("logs\update-{0}.log" -f (Get-Date -Format 'yyyyMMdd'))
-    Set-Content -Path (Join-Path $dataRoot 'force-next-run') -Value (Get-Date -Format o)
-    Start-ScheduledTask -TaskPath $updaterTaskPath -TaskName 'MachineUpdate'
-    Write-Host "Started task ${updaterTaskPath}MachineUpdate (SYSTEM). Waiting for it to finish..." -ForegroundColor Cyan
-    Start-Sleep -Seconds 5
-    while ((Get-ScheduledTask -TaskPath $updaterTaskPath -TaskName 'MachineUpdate').State -in 'Running', 'Queued') {
-        Start-Sleep -Seconds 10
-    }
-    $info = Get-ScheduledTaskInfo -TaskPath $updaterTaskPath -TaskName 'MachineUpdate'
-    if (Test-Path $logFile) { Get-Content $logFile -Tail 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray } }
-    if ($info.LastTaskResult -ne 0) { throw "MachineUpdate task exited with $($info.LastTaskResult); see $logFile" }
-}
-
 # Settings subcommands: when any settings switch is specified, run only those scripts
 $settingsSubcommand = $ServerMode -or $Aliases -or $McpServers -or $WindowsSettings -or $Workspace
 if ($settingsSubcommand) {
-    $aliasParams = if ($Clinic) { @{ ProfileType = 'Clinic' } } else { @{} }
+    # Aliases: -Clinic keeps the legacy profile. Otherwise the role / tags the machine stage
+    # last applied (hosts.json); without it Set-Aliases.ps1 falls back to install-profile.txt.
+    $aliasParams = @{ DryRun = $DryRun }
+    if ($Clinic) {
+        $aliasParams.ProfileType = 'Clinic'
+    } else {
+        $machineState = Join-Path $env:ProgramData 'PCManagement\state.json'
+        if (Test-Path $machineState) {
+            try {
+                $state = Get-Content $machineState -Raw | ConvertFrom-Json
+                if ([string]$state.role -in 'private', 'remote', 'lending') {
+                    $aliasParams.Role = [string]$state.role
+                    $aliasParams.Tags = @($state.tags | Where-Object { $_ })
+                }
+            } catch { }
+        }
+    }
     if ($ServerMode)      { Invoke-Script 'Set-ServerMode.ps1'      "$PSScriptRoot\settings\Set-ServerMode.ps1"      @{ DryRun = $DryRun } }
-    if ($Aliases)         { Invoke-Script 'Set-Aliases.ps1'         "$PSScriptRoot\settings\Set-Aliases.ps1"         $aliasParams -SupportsDryRun $false }
+    if ($Aliases)         { Invoke-Script 'Set-Aliases.ps1'         "$PSScriptRoot\settings\Set-Aliases.ps1"         $aliasParams }
     if ($McpServers)      { Invoke-Script 'Set-McpServers.ps1'      "$PSScriptRoot\settings\Set-McpServers.ps1"      @{ DryRun = $DryRun } }
     if ($WindowsSettings) { Invoke-Script 'Set-WindowsSettings.ps1' "$PSScriptRoot\settings\Set-WindowsSettings.ps1" @{ DryRun = $DryRun } }
     if ($Workspace)       { Invoke-Script 'Set-Workspace.ps1'       "$PSScriptRoot\settings\Set-Workspace.ps1"       @{} -SupportsDryRun $false }
@@ -164,10 +161,12 @@ if ($Clinic) {
     if ($DryRun) {
         # -DryRun runs the stages from this checkout without touching the tasks.
         Invoke-Script 'Invoke-MachineUpdate.ps1' "$PSScriptRoot\updater\Invoke-MachineUpdate.ps1" @{ DryRun = $true; Force = $true }
+        Invoke-Script 'Invoke-UserUpdate.ps1'    "$PSScriptRoot\updater\Invoke-UserUpdate.ps1"    @{ DryRun = $true; Force = $true }
     } else {
-        Invoke-Script 'MachineUpdate (task)' "$PSScriptRoot\updater\Invoke-MachineUpdate.ps1" @{} -Runner { Invoke-UpdaterTaskAndWait }
+        # Same entry point as the initial setup of a new PC: re-register (idempotent), run
+        # the machine stage task now and wait, then the user stage as this user.
+        Invoke-Script 'Register-Updater.ps1 -RunNow' "$PSScriptRoot\updater\Register-Updater.ps1" @{ RunNow = $true }
     }
-    Invoke-Script 'Invoke-UserUpdate.ps1' "$PSScriptRoot\updater\Invoke-UserUpdate.ps1" @{ DryRun = $DryRun; Force = $true }
     if ($updaterRole -eq 'lending') {
         Add-Result 'Initialize-Security.ps1' 'WARN' 'skipped (not required for lending)'
         Add-Result 'Setup-Wsl.ps1'           'WARN' 'skipped (not required for lending)'

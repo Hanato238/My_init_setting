@@ -113,3 +113,31 @@
 - `Start-Setup.ps1 -Update` は、登録済みならマシン段のタスクを「今すぐ実行」（`force-next-run` を置いて SHA に関係なく適用）し、
   終わるのを待ってユーザー段を本人の権限で流す。Setup-Wsl・Set-WindowsSettings・`-SyncSecrets` は段に入っていないので従来どおり続けて流す。
 - フェーズ2では、`-Prune` 相当の自動削除と WAU・LGPO はまだ段に入れていない（フェーズ4・5）。
+
+## 決定の追記（エイリアスの JSON 化）
+- エイリアスもパッケージと同じく `fleet/aliases/{base,private,remote,lending}.json` ＋ `tags/<tag>.json` で持ち、base → ロール → tags の順に合成する。
+  キーは `alias`（`Set-Alias`）・`url`（関数）・`snippets`（`windows/settings/profile/<name>.ps1` をそのまま連結）。
+  alias と url は名前が同じなら後の層が勝つ。snippets は重複を除いた和集合で、最初に出た順を保つ。タグのファイルは無くてよい。
+  `remote.json` は `private.json` と同じ内容を重複して持つ。管理画面の「インストールするアプリ」タブにも一覧を出す。
+- `Set-Aliases.ps1` は本人の `$PROFILE` だけを書くので昇格しない。ユーザー段（`Invoke-UserUpdate.ps1`）は管理者かどうかに関係なく、
+  role / tags / DryRun を渡して全ユーザーで流す（以前は管理者のときだけで、昇格すると別の管理者の `$PROFILE` に書かれる恐れがあった）。
+- url は `Start-Process 'url'` で既定のブラウザで開く（以前は `& chrome 'url'`）。旧 Default / Clinic の出力との差はこれだけ。
+- スニペットは役割ごとに分けた: `session`・`vault`（SecretStore → 環境変数）・`setup` は base、`apikeys`（Sync-ApiKeys）・`dev`・`server`・`power` は private / remote、
+  `canfield`（vectraDb）は private / remote / lending。`Sync-ApiKeys` は旧 Clinic に無かったため base から外した。
+- `Start-Setup.ps1 -Aliases` は、マシン段が適用したロール（`state.json` の role / tags）に従う。`state.json` が無ければ `install-profile.txt`、
+  `-Clinic` を付けたときは従来どおり lending ＋ bartender。`-ProfileType`（Default → private、Clinic → lending ＋ bartender）は互換用に残す。
+- lending はユーザー段が無いので、エイリアスは `Start-Setup.ps1 -Clinic` / `-Aliases` を手で流したときだけ入る。
+
+## 決定の追記（初回セットアップを自動更新スクリプトで行う）
+- 新しい PC の初回セットアップは Start-Setup.ps1 ではなく `Register-Updater.ps1 -RunNow` で行う。
+  登録したあと、マシン段のタスクを `force-next-run` 付きで今すぐ動かして終わるまで待ち、続けてユーザー段をその人の権限で流す。
+  初回と2回目以降で同じ経路を通るので、入る中身がずれない。`Start-Setup.ps1 -Update`（登録済みのとき）も中でこれを呼ぶ。
+- ユーザー段はログオンの1分後に動くため、新しい PC ではマシン段がまだ終わっておらず何もせずに終わる。`-RunNow` が続けて流すのはこのため。
+- 段に足したもの:
+  - マシン段: `Set-WindowsSettings.ps1 -Part Machine`（Windows の機能の有効化、全ロール）。remote の `Set-ServerMode.ps1` は、sshd が無ければ `Add-WindowsCapability` で入れる。
+  - ユーザー段: そのユーザーの初回（`user-state.json` が無いとき）だけ `Set-WindowsSettings.ps1 -Part User`（デスクトップとタスクバーの整理、Docker の WSL 連携）と `Set-Workspace.ps1`。
+    タスクバーの整理はピン留めを消して explorer を再起動するので、毎回は流さない。
+  - ユーザー段で失敗した段があれば `user-state.json` の appliedSha を空で保存し、次のログオンでもう一度すべて流す（24時間待たない）。
+- 段に入れず手で1回だけ行うもの: 再起動、`Setup-Wsl.ps1`（Ubuntu の初回起動でユーザー作成を対話で求められる）、`tailscale up`（ブラウザでのログイン）、`-SyncSecrets`（bws のトークンを手で渡す）。
+- Start-Setup.ps1 の初回経路（`-Update` なし）は、台帳に載せない PC 向けに残す。
+- `Clear-DesktopTaskbar.ps1` は自己昇格をやめた（ユーザー段で UAC を出さないため。昇格すると別アカウントの HKCU を書く恐れもある）。管理者でないときは公開デスクトップ（`C:\Users\Public\Desktop`）だけ飛ばす。

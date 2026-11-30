@@ -1,1 +1,10 @@
-{ "local": ["bartender"] }
+{
+  "winget": [],
+  "choco": [],
+  "local": [
+    "bartender"
+  ],
+  "npm": [],
+  "uv": [],
+  "cargo": []
+}

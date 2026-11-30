@@ -16,7 +16,9 @@
     "Bitwarden.CLI",
     "Telegram.TelegramDesktop",
     "DEVCOM.JetBrainsMonoNerdFont",
-    "JGraph.Draw"
+    "JGraph.Draw",
+    "Microsoft.PowerToys",
+    "Microsoft.Sysinternals.BGInfo"
   ],
   "choco": [
     "bitwarden-chrome",

@@ -290,11 +290,17 @@ if ($activeManagers -contains 'npm') {
     # --- Node.js via nvm ---
     $nodeVersion = "22"
     Write-Host "$(if ($Update) { 'Restoring' } else { 'Installing' }) Node.js $nodeVersion via nvm..." -ForegroundColor Cyan
+    # -Update still installs Node when it is missing: a new PC set up only by the
+    # auto-update scripts never ran the first (non -Update) install.
+    $hasNode = $false
+    if ($Update -and (Get-Command nvm -ErrorAction SilentlyContinue)) {
+        $hasNode = [bool](nvm list 2>$null | Where-Object { $_ -match "(^|\s)$nodeVersion\.\d+\.\d+" })
+    }
     if ($DryRun) {
-        if (-not $Update) { Write-Host "[DRY RUN] nvm install $nodeVersion" -ForegroundColor Yellow }
+        if (-not $hasNode) { Write-Host "[DRY RUN] nvm install $nodeVersion" -ForegroundColor Yellow }
         Write-Host "[DRY RUN] nvm use $nodeVersion" -ForegroundColor Yellow
     } else {
-        if (-not $Update) { nvm install $nodeVersion }
+        if (-not $hasNode) { nvm install $nodeVersion }
         nvm use $nodeVersion
         $env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";" +
                     [System.Environment]::GetEnvironmentVariable("PATH", "User")

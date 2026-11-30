@@ -7,6 +7,11 @@ PowerShell を使って Windows 11 の開発環境を一括構築するための
 
 ## エントリーポイント
 
+**新しい PC（`fleet/hosts.json` に登録したもの）の初回セットアップは、自動更新スクリプトの登録から行う。**
+`.\windows\updater\Register-Updater.ps1 -RunNow` で、日々の更新と同じ経路で全部入る。
+手順と、手で1回だけ行う作業（再起動・WSL・Tailscale・API キー）は [updater/README.md の「新しい PC の初回セットアップ」](updater/README.md#新しい-pc-の初回セットアップ)。
+
+以下の `Start-Setup.ps1` は、台帳に載せない PC や、個別の設定だけを流すときに使う。
 PowerShell を**管理者として**起動してから実行する:
 
 ```powershell
