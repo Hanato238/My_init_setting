@@ -113,3 +113,17 @@
 - `Start-Setup.ps1 -Update` は、登録済みならマシン段のタスクを「今すぐ実行」（`force-next-run` を置いて SHA に関係なく適用）し、
   終わるのを待ってユーザー段を本人の権限で流す。Setup-Wsl・Set-WindowsSettings・`-SyncSecrets` は段に入っていないので従来どおり続けて流す。
 - フェーズ2では、`-Prune` 相当の自動削除と WAU・LGPO はまだ段に入れていない（フェーズ4・5）。
+
+## 決定の追記（エイリアスの JSON 化）
+- エイリアスもパッケージと同じく `fleet/aliases/{base,private,remote,lending}.json` ＋ `tags/<tag>.json` で持ち、base → ロール → tags の順に合成する。
+  キーは `alias`（`Set-Alias`）・`url`（関数）・`snippets`（`windows/settings/profile/<name>.ps1` をそのまま連結）。
+  alias と url は名前が同じなら後の層が勝つ。snippets は重複を除いた和集合で、最初に出た順を保つ。タグのファイルは無くてよい。
+  `remote.json` は `private.json` と同じ内容を重複して持つ。管理画面の「インストールするアプリ」タブにも一覧を出す。
+- `Set-Aliases.ps1` は本人の `$PROFILE` だけを書くので昇格しない。ユーザー段（`Invoke-UserUpdate.ps1`）は管理者かどうかに関係なく、
+  role / tags / DryRun を渡して全ユーザーで流す（以前は管理者のときだけで、昇格すると別の管理者の `$PROFILE` に書かれる恐れがあった）。
+- url は `Start-Process 'url'` で既定のブラウザで開く（以前は `& chrome 'url'`）。旧 Default / Clinic の出力との差はこれだけ。
+- スニペットは役割ごとに分けた: `session`・`vault`（SecretStore → 環境変数）・`setup` は base、`apikeys`（Sync-ApiKeys）・`dev`・`server`・`power` は private / remote、
+  `canfield`（vectraDb）は private / remote / lending。`Sync-ApiKeys` は旧 Clinic に無かったため base から外した。
+- `Start-Setup.ps1 -Aliases` は、マシン段が適用したロール（`state.json` の role / tags）に従う。`state.json` が無ければ `install-profile.txt`、
+  `-Clinic` を付けたときは従来どおり lending ＋ bartender。`-ProfileType`（Default → private、Clinic → lending ＋ bartender）は互換用に残す。
+- lending はユーザー段が無いので、エイリアスは `Start-Setup.ps1 -Clinic` / `-Aliases` を手で流したときだけ入る。

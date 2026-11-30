@@ -4,6 +4,7 @@
   管理サーバー（remote 機）が配信するダッシュボード。閲覧専用。
   - config.json があればそれを使う（本番: GitHub raw + reports API）。無ければ sample/ のデータで動く。
   - あるべき姿 = fleet/packages/{base,<role>}.json + tags/<tag>.json（ブラウザ側で合成）
+  - エイリアスも同じ形: fleet/aliases/{base,<role>}.json + tags/<tag>.json
   - 本番配信時はサーバーが先頭に <!doctype html> を付けて返す。
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -105,9 +106,10 @@ tr.detail td { background: var(--bg); padding: 4px 12px 16px; }
 .tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tabpanel { display: grid; gap: 20px; }
-.lead { margin: 0; color: var(--muted); max-width: 70ch; }
+.lead { margin: 0; color: var(--muted); max-width: 70ch; overflow-wrap: anywhere; }
 
 table.matrix { min-width: 640px; }
+.matrix td.val { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; min-width: 16em; }
 .matrix th.col, .matrix td.cell { text-align: center; }
 .matrix tr.group th { background: var(--bg); color: var(--fg); font-weight: 700; font-size: 12.5px; letter-spacing: .04em; }
 .mark { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
@@ -253,6 +255,16 @@ footer { color: var(--muted); font-size: 12px; }
       <div class="legend"><span><i class="mark base"></i>base（全端末共通）</span><span><i class="mark"></i>このロール・タグで追加</span></div>
     </div>
     <div class="tablebox"><table class="matrix" id="matrix"></table></div>
+
+    <h2 class="section">エイリアス</h2>
+    <p class="lead">ロールとタグごとに PowerShell の <code>$PROFILE</code> に入るエイリアスです（main ブランチの fleet/aliases）。base ＋ ロール ＋ タグを重ね、同じ名前は後の層が勝ちます。url は既定のブラウザで開く関数、snippets は <code>windows/settings/profile/&lt;名前&gt;.ps1</code> をそのまま入れます。層によって値が違うときは「値」に並べて出します。</p>
+    <div class="toolbar">
+      <label for="f-akind">種類
+        <select id="f-akind"><option value="">すべて</option><option value="alias">alias</option><option value="url">url</option><option value="snippets">snippets</option></select>
+      </label>
+      <label for="f-alias">検索 <input type="search" id="f-alias" placeholder="名前・値"></label>
+    </div>
+    <div class="tablebox"><table class="matrix" id="aliases"></table></div>
   </section>
 
   <section class="tabpanel" id="panel-perms" role="tabpanel" aria-labelledby="tab-perms" hidden>
@@ -386,6 +398,27 @@ footer { color: var(--muted); font-size: 12px; }
   Start-Setup.ps1 -Prune           # 1件ずつ y/N を確認して削除
   Start-Setup.ps1 -Prune -Force    # 確認なしで一括</code></pre>
 
+        <h3>エイリアスの追加</h3>
+        <p>PowerShell のエイリアスも、アプリと同じく <code>fleet/aliases/</code> の JSON を編集して push します。ユーザー段（<code>Set-Aliases.ps1</code>）が本人の <code>$PROFILE</code> の管理区間を毎回作り直します。キーは省略できます。</p>
+  <pre><code>{
+  "alias":    { "chrome": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
+  "url":      { "gmail": "https://mail.google.com/" },
+  "snippets": ["session", "vault", "setup"]
+}</code></pre>
+        <div class="tablebox"><table>
+          <tr><th>キー</th><th>profile に入る形</th></tr>
+          <tr><td><code>alias</code></td><td><code>Set-Alias -Name 'chrome' -Value "…"</code>。<code>$env:USERPROFILE</code> などは書いたまま入り、PowerShell の起動時に展開される</td></tr>
+          <tr><td><code>url</code></td><td><code>function gmail { Start-Process '…' }</code>。<b>既定のブラウザ</b>で開く（以前の <code>&amp; chrome '…'</code> ではない）</td></tr>
+          <tr><td><code>snippets</code></td><td><code>windows/settings/profile/&lt;名前&gt;.ps1</code> をそのまま連結する。複数行の関数や起動時の処理はここに書く</td></tr>
+        </table></div>
+        <ul>
+          <li>重ねる順は <code>base.json</code> → <code>&lt;role&gt;.json</code> → <code>tags/&lt;tag&gt;.json</code>。alias と url は名前が同じなら後の層が勝つ。snippets は重複を除き、最初に出た順</li>
+          <li><code>remote.json</code> は今は <code>private.json</code> と同じ内容。タグのファイルは無くてよい（あればそのタグの PC に足す）</li>
+          <li>今あるスニペット: <code>session</code>（UTF-8 と workspace への移動）、<code>vault</code>（SecretStore から環境変数へ）、<code>apikeys</code>（Sync-ApiKeys）、<code>setup</code>（Setup-Windows ほか）、<code>dev</code>（llm・devcontainer）、<code>server</code>、<code>power</code>、<code>canfield</code></li>
+          <li>名前に使えるのは英数字と <code>- _ .</code> だけ。手で確かめるときは <code>Set-Aliases.ps1 -Role private -Tags a,b -DryRun</code>（書き込まずに生成結果を表示）</li>
+          <li>管理区間の外に手で書いた行も消える（毎回作り直し、直前の 3 世代を <code>$PROFILE.bak</code>〜<code>.bak.3</code> に残す）</li>
+        </ul>
+
         <h3>ロールとタグの変更</h3>
         <p><code>fleet/hosts.json</code> の該当ホストの <code>role</code> / <code>ring</code> / <code>tags</code> を書き換えて push します。自動更新スクリプトは、これらが前回から変わったことも「適用する条件」に入れているので、release の PC でも次の実行で反映されます。</p>
 
@@ -481,7 +514,7 @@ footer { color: var(--muted); font-size: 12px; }
 
         <h3>ユーザー段の流れ</h3>
         <p>マシン段が最後に適用したコミットを使い、<code>Install-Apps.ps1 -Scope User -Update</code>（npm / uv / cargo、PowerShell モジュール）、<code>Set-Aliases.ps1</code>、<code>Set-McpServers.ps1</code> を流します。適用コミットが変わったか、前回から 24 時間以上経ったときだけ動きます。</p>
-        <div class="warn"><code>Set-Aliases.ps1</code> は、管理者として動いているときだけ流します（標準ユーザーでは UAC を求めてしまうので飛ばす）。必要なら <code>Start-Setup.ps1 -Aliases</code> を手で実行します。</div>
+        <div class="note"><code>Set-Aliases.ps1</code> は昇格せず、標準ユーザーを含む全ユーザーで流します（書くのは本人の <code>$PROFILE</code> だけ）。中身は <code>fleet/aliases/</code> の base ＋ ロール ＋ タグです。手で流すときは <code>Start-Setup.ps1 -Aliases</code>（マシン段が適用したロールに従う。<code>-Clinic</code> を付けると lending ＋ bartender）。</div>
 
         <h3>ファイルの場所</h3>
         <div class="tablebox"><table>
@@ -522,7 +555,7 @@ footer { color: var(--muted); font-size: 12px; }
         <h3>ほかの 3 つのタブ</h3>
         <ul>
           <li><b>端末</b>: 端末ごとの状態、ロール / リング、適用コミット、最終報告、不足、失敗。状態のタイルを押すと絞り込み。行を押すと不足パッケージと失敗内容が開く</li>
-          <li><b>インストールするアプリ</b>: ロールとタグごとのアプリ一覧（base + ロール + タグ。main の fleet/packages）。「導入済み」は、入れるべき端末のうち報告で確認できた台数</li>
+          <li><b>インストールするアプリ</b>: ロールとタグごとのアプリ一覧（base + ロール + タグ。main の fleet/packages）。「導入済み」は、入れるべき端末のうち報告で確認できた台数。下にエイリアスの一覧（main の fleet/aliases）</li>
           <li><b>権限とポリシー</b>: ロールごとのアカウント・実行権限・ネットワークの届く範囲と、適用するローカル グループ ポリシー（LGPO）の層（<code>fleet/roles.json</code> と <code>fleet/lgpo/</code>）</li>
         </ul>
 
@@ -579,6 +612,7 @@ footer { color: var(--muted); font-size: 12px; }
           <li>実機では未検証。まず検証用 PC（private、ring = main）で確かめてから広げる（手順は <code>windows/updater/README.md</code>）</li>
           <li>自動更新スクリプトに、<code>-Prune</code> 相当の自動削除・WAU・LGPO はまだ入っていない</li>
           <li><code>Start-Setup.ps1 -ResetLending</code> はまだ無い</li>
+          <li>lending にはユーザー段が無いので、エイリアスは自動では入らない。lending の PC では <code>Start-Setup.ps1 -Clinic</code> か <code>-Aliases</code> を手で実行する</li>
         </ul>
       </section>
     </div>
@@ -639,11 +673,13 @@ async function loadBranches(cfg) {
 }
 
 const pkgCache = new Map();
-function loadPackageFile(cfg, branch, path) {
-  const url = cfg.fleetBase.replace('{branch}', branch) + 'packages/' + path;
+// fleet/<dir>/<path> を読む（無いファイルは {}）。packages と aliases で共用
+function loadFleetFile(cfg, branch, dir, path) {
+  const url = cfg.fleetBase.replace('{branch}', branch) + dir + '/' + path;
   if (!pkgCache.has(url)) pkgCache.set(url, getJson(url, true).then((j) => j || {}));
   return pkgCache.get(url);
 }
+const loadPackageFile = (cfg, branch, path) => loadFleetFile(cfg, branch, 'packages', path);
 
 async function desiredFor(cfg, entry) {
   const files = ['base.json', `${entry.role}.json`, ...(entry.tags || []).map((t) => `tags/${t}.json`)];
@@ -879,6 +915,68 @@ function renderApps() {
 $('f-manager').addEventListener('change', renderApps);
 $('f-app').addEventListener('input', renderApps);
 
+// ---- エイリアス（fleet/aliases: base → ロール → タグの順に重ねる。Set-Aliases.ps1 と同じ規則） ----
+const ALIAS_KINDS = ['alias', 'url', 'snippets'];
+let ALIASES = null; // { columns, rows: [{kind,name,cells:{key:{how,value}}}] }
+
+async function buildAliases(cfg, columns) {
+  const load = (f) => loadFleetFile(cfg, 'main', 'aliases', f);
+  const base = await load('base.json');
+  const files = Object.fromEntries(await Promise.all(columns.map(async (c) =>
+    [c.key, await load(c.kind === 'role' ? `${c.key}.json` : `tags/${c.key}.json`)])));
+  const rows = new Map();
+  const set = (kind, name, key, how, value) => {
+    const k = `${kind}:${name}`;
+    if (!rows.has(k)) rows.set(k, { kind, name, cells: {} });
+    const cells = rows.get(k).cells;
+    value = String(value ?? '');
+    // 同じ名前を base も持つとき: 値が同じ（snippets は常に同じ）なら base のまま、違えば上書き
+    if (how === 'own' && cells[key]?.how === 'base') {
+      if (cells[key].value === value) return;
+      how = 'override';
+    }
+    cells[key] = { how, value };
+  };
+  const put = (file, key, how) => {
+    for (const kind of ['alias', 'url']) for (const [n, v] of Object.entries(file[kind] || {})) set(kind, n, key, how, v);
+    for (const n of file.snippets || []) set('snippets', n, key, how, '');
+  };
+  for (const c of columns) {
+    if (c.kind === 'role') put(base, c.key, 'base');
+    put(files[c.key], c.key, 'own'); // 同じ名前はロール（タグ）が base に勝つ
+  }
+  return { columns, rows: [...rows.values()] };
+}
+
+function renderAliases() {
+  if (!ALIASES) return;
+  const kf = $('f-akind').value, q = $('f-alias').value.trim().toLowerCase();
+  const cols = ALIASES.columns;
+  const head = `<thead><tr><th>名前</th>${cols.map((c) => `<th class="col">${esc(c.label)}</th>`).join('')}<th>値</th></tr></thead>`;
+  let body = '';
+  for (const kind of ALIAS_KINDS) {
+    if (kf && kf !== kind) continue;
+    const rows = ALIASES.rows.filter((r) => r.kind === kind && (!q || r.name.toLowerCase().includes(q) ||
+      Object.values(r.cells).some((c) => String(c.value ?? '').toLowerCase().includes(q))))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (!rows.length) continue;
+    const note = { alias: '（Set-Alias）', url: '（既定のブラウザで開く）', snippets: '（windows/settings/profile/<名前>.ps1）' }[kind];
+    body += `<tr class="group"><th colspan="${cols.length + 2}">${kind}${esc(note)} · ${rows.length} 件</th></tr>`;
+    body += rows.map((r) => {
+      const cells = cols.map((c) => {
+        const cell = r.cells[c.key];
+        const title = { base: 'base で追加', own: `${c.label} で追加`, override: `${c.label} で base の値を上書き` }[cell?.how];
+        return `<td class="cell">${cell ? `<i class="mark ${cell.how === 'base' ? 'base' : ''}" title="${esc(title)}"></i>` : ''}</td>`;
+      }).join('');
+      const values = [...new Set(Object.values(r.cells).map((c) => c.value).filter(Boolean))];
+      return `<tr><td class="mono">${esc(r.name)}</td>${cells}<td class="val mono">${values.map(esc).join('<br>')}</td></tr>`;
+    }).join('');
+  }
+  $('aliases').innerHTML = head + `<tbody>${body || `<tr><td colspan="${cols.length + 2}" class="empty">条件に合うエイリアスはありません</td></tr>`}</tbody>`;
+}
+$('f-akind').addEventListener('change', renderAliases);
+$('f-alias').addEventListener('input', renderAliases);
+
 // ---- 権限とポリシー ----
 const PERM_LABELS = [
   ['loginUser', '利用するユーザー'],
@@ -1061,6 +1159,8 @@ $('g-q').addEventListener('input', renderGpo);
     $('f-manager').innerHTML += MANAGERS.filter((m) => APPS.rows.some((r) => r.manager === m))
       .map((m) => `<option value="${m}">${m}</option>`).join('');
     renderApps();
+    ALIASES = await buildAliases(cfg, APPS.columns);
+    renderAliases();
     const rolesDoc = await getJson(cfg.fleetBase.replace('{branch}', 'main') + 'roles.json', true);
     if (rolesDoc) {
       renderPerms(rolesDoc, hosts);

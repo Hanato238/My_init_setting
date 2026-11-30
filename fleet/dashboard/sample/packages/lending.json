@@ -1,1 +1,8 @@
-{ "winget": ["Google.GoogleDrive", "Adobe.Acrobat.Reader.64-bit"] }
+{
+  "winget": [],
+  "choco": [],
+  "local": [],
+  "npm": [],
+  "uv": [],
+  "cargo": []
+}

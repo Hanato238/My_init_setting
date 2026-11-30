@@ -5,7 +5,7 @@
     マシン段が最後に適用したコミット（C:\ProgramData\PCManagement\state.json と repo\<sha>\）を使い、
     private / remote のときだけ次を流す。lending では何もしない。
       - Install-Apps.ps1 -Scope User（npm / uv / cargo、PowerShell モジュール）
-      - Set-Aliases.ps1（管理者として動いているときだけ。標準ユーザーでは昇格を求めずに飛ばす）
+      - Set-Aliases.ps1（fleet/aliases の base ＋ ロール ＋ tags で本人の $PROFILE を書き直す。管理者権限は要らない）
       - Set-McpServers.ps1
     マシン段と同じく、適用コミットが変わったか前回から24時間以上経ったときだけ流す。
     PowerShell と npm / uv / cargo だけで動く。LLM（AI）は使わない。
@@ -28,7 +28,6 @@ param(
 Set-ExecutionPolicy Bypass -Scope Process -Force
 Import-Module (Join-Path $PSScriptRoot 'UpdaterCore.psm1') -Force
 
-$onWindows = $env:OS -eq 'Windows_NT'
 $tempBase  = [IO.Path]::GetTempPath()
 if (-not $DataRoot) { $DataRoot = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { $tempBase }) 'PCManagement' }
 $userRoot  = Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $tempBase }) 'PCManagement'
@@ -55,12 +54,6 @@ function Invoke-ScriptStep([string]$Step, [string]$Path, [hashtable]$Params) {
         $script:failed++
         Write-Log "FAILED [$Step] $($_.Exception.Message)"
     }
-}
-
-function Test-IsAdmin {
-    if (-not $onWindows) { return $false }
-    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-    return ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
 # --- Main ---
@@ -112,16 +105,9 @@ try {
     $installArgs = @{ Role = $entry.Role; Tags = @($entry.Tags); Scope = 'User'; Update = $true; DryRun = [bool]$DryRun }
     Invoke-ScriptStep 'install-apps' $installApps $installArgs
 
-    # Set-Aliases.ps1 has no -DryRun and re-launches itself elevated (UAC prompt) when
-    # not admin, which must not pop up at logon.
-    if ($DryRun) {
-        Write-Log '[DRY RUN] Skipping Set-Aliases.ps1 (no DryRun support)'
-    } elseif (-not (Test-IsAdmin)) {
-        Write-Log 'Skipping Set-Aliases.ps1 (needs administrator; run Start-Setup.ps1 -Aliases manually)'
-    } else {
-        $aliases = Join-Path $repoDir 'windows\settings\Set-Aliases.ps1'
-        Invoke-ScriptStep 'aliases' $aliases @{}
-    }
+    # Set-Aliases.ps1 writes only this user's $PROFILE, so it runs for every user (no elevation).
+    $aliases = Join-Path $repoDir 'windows\settings\Set-Aliases.ps1'
+    Invoke-ScriptStep 'aliases' $aliases @{ Role = $entry.Role; Tags = @($entry.Tags); DryRun = [bool]$DryRun }
 
     $mcp = Join-Path $repoDir 'windows\settings\Set-McpServers.ps1'
     Invoke-ScriptStep 'mcp-servers' $mcp @{ DryRun = [bool]$DryRun }
