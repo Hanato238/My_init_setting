@@ -1,0 +1,115 @@
+# 複数 Windows PC の一括セットアップ・自律更新（private / remote / lending）
+
+## Context
+貸出PCだけでなく、自分の私用兼開発PC（複数台）と常時稼働の開発サーバーも含め、
+「アプリの最新化」と「OS・アプリ設定の共通化」をプル型で自動適用し、同期状況をダッシュボードで見られるようにする。
+土台は既存の `windows/Start-Setup.ps1`（Default/Clinic profile、-Update、-Prune、`installer/packages/local/` の choco 自作パッケージ）。
+元の運用方針（WAU + LGPO + Tailnet 配布）を、このリポジトリを正とする形に組み替える。grill-me で以下を決定済み。
+
+## ネットワーク構成（2 Tailnet）
+- **自分の Tailnet**: private / remote（自分のユーザー所有、ブラウザログイン）。管理サーバーは remote 機に同居。
+- **lending Tailnet**: lending PC（別 Tailnet）。Tailnet が分かれているので、lending から自分の端末へは最初から届かない。
+- lending → 管理サーバーの経路は **リンク共有（正式機能）**: remote 機を lending Tailnet の管理ユーザーへ共有する。
+  - 共有先でタグ端末は使えないため、lending PC は**タグなし・管理ユーザー所有**で参加（USB 上の再利用可・事前承認の認証キー、参加後に端末ごとにキー期限を無効化）。
+  - 自分の Tailnet の ACL で `autogroup:shared` → remote 機の **tcp:443 のみ**許可（SSH/RDP 等には届かない）。
+  - 共有された remote 機は lending Tailnet 内で隔離され、自分から lending PC へは接続できない（プル型なので問題なし）。
+- lending Tailnet の ACL: lending PC 同士の通信を遮断。遠隔サポートは**必要なときだけ private 機の Tailscale を lending Tailnet に切り替え**、ACL で管理者端末からのみ RDP を許可。
+- レポート送信者の照合: 管理サーバーが接続元を `tailscale whois` で確認し、報告内のホスト名と一致しなければ破棄（共有越しの接続でも whois が引けるかはフェーズ3で確認。引けなければ hosts.json に端末ごとの Tailscale IP を持たず、ホスト名＋Tailscale ノード名の一致で代替）。
+
+## 決定事項
+
+### 設計方針
+- 設定・更新の処理は **PowerShell・Windows 標準機能（タスクスケジューラ等）・winget / choco のみ**で行い、**LLM（AI）は使わない**。
+  判断は SHA の比較と経過時間など、決まった規則だけで行う。
+- 各PCで動く適用の仕組みは「**自動更新スクリプト**」と呼ぶ（AI と紛らわしい旧表記は使わない）。
+
+### 端末と台帳
+- ロールは **private**（私用兼開発）/ **remote**（常時稼働の開発サーバー、ServerMode 適用、開発ツールは private と同じ）/ **lending**（貸出）。既存 Clinic は lending ＋タグ（bartender 等）に統合。
+- 台帳 `fleet/hosts.json`: ホスト名 → `role` / `ring` / `tags`（tags はパッケージ追加用で、Tailscale のタグとは無関係）。未登録ホストは適用せず報告のみ。命名規則 PRV-xx / RMT-xx / LEND-xx。
+- パッケージ一覧は JSON に移行: `fleet/packages/{base,private,remote,lending}.json` ＋ `fleet/packages/tags/<tag>.json`。
+  形式 `{"winget":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}`。あるべき姿 = base + role + tags。Install-Apps.ps1 とダッシュボードが同じ JSON を読む。
+
+### 配布と段階展開
+- 構成の正は **公開 GitHub リポジトリ**（My_init_setting）。各PCは GitHub API でブランチの最新 SHA を確認→変化時に zip 取得（両 Tailnet 共通、Tailnet を経由しない）。Git の手動導入は不要。秘密・IP・個人情報は置かない。
+- ring は2段: 検証用PC1台（private）は `main`、それ以外は `release`。昇格は release を fast-forward、戻しは revert（アプリのダウングレードは自動では起きない。削除は -Prune）。
+
+### 自動更新スクリプト（2段）
+- **マシン段**（SYSTEM、全ロール）: 起動5分後＋6時間ごと。SHA 変化時に本適用、無変化ならレポートのみ。1日1回は無条件に本適用してドリフト補正。
+  内容: winget/choco マシンスコープ導入・削除、`packages/local` 自作パッケージ、LGPO、マシン設定、WAU 許可リスト生成、レポート送信。
+- **ユーザー段**（ログオン時、本人権限、private / remote のみ）: npm/uv/cargo・エイリアス・MCP。
+- lending はユーザー段なし。新規ユーザー向け設定はデフォルトユーザーレジストリ（`C:\Users\Default\NTUSER.DAT`）。
+- 自動再起動しない。再起動待ちはレポートしダッシュボードに表示。WU 再起動は LGPO のアクティブ時間で制御。
+- 管理サーバーに届かないとき（lending の回線不調など）は、適用は続けてレポートだけローカルに保留し、次回まとめて送る。
+- 秘密情報: bws 同期は自動化しない（`-SyncSecrets` は手動のまま）。lending に秘密は置かない。
+- `Start-Setup.ps1 -Update` は「今すぐ実行」として残し、中身はマシン段＋ユーザー段を呼ぶ。
+- ローカルログ: `C:\ProgramData\PCManagement\logs\`。
+
+### アプリ
+- 公式アプリ: **WAU を許可リスト方式（included_apps）** で使用。リストはマシン段がロール別 JSON から生成。新規導入・削除はマシン段、日々の更新は WAU（毎日＋ログオン時）。バージョン固定は一覧から外して `--version` で導入。
+- 自家製・ライセンス品: 既存 `installer/packages/local/` の choco 自作パッケージを拡張。バージョン＝nuspec、差分検知＝`choco upgrade`。
+  非公開バイナリ（bartender 等）は `C:\ChocoLocalAssets` 手置きをやめ、管理サーバー URL（`https://<remote機>.<自分のtailnet>.ts.net/...`、lending からは共有経由で同じ名前で届く）から取得し、**Git 側 chocolateyInstall.ps1 に記載した sha256 と照合**。version.txt は作らない。
+
+### OS 設定（LGPO）
+- base ＋ role の層構成。`LGPO.exe /parse` で作ったテキストを Git 管理し `LGPO.exe /t` で適用。lending=厳しめ、remote=常時稼働向け、private=base のみ。
+- 作成手順: 検証用PCの gpedit で設定→書き出し→テキスト化→コミット。
+
+### 管理サーバー・ダッシュボード
+- **remote 機に同居**。PowerShell `System.Net.HttpListener`（localhost:8080、SYSTEM の起動時タスク）＋ `tailscale serve` で 443→8080。
+- 役割: レポート受信→`reports/<host>.json` 保存、静的 HTML/JS 配信、非公開バイナリ配信。サーバーは置き場であって正ではない（sha256 照合で改ざん無効化）。
+- レポート内容: ホスト名・ロール・Tailnet（自分 / lending）・適用 SHA・winget list・失敗項目・再起動待ち・最終実行日時。
+- HTML はブラウザ側で reports と GitHub 上の hosts.json・パッケージ JSON を突き合わせ、ズレ・適用 SHA・未報告PCを表示。**閲覧専用**。閲覧は自分の Tailnet の端末から。
+
+### 導入（USB 1本、既存 Windows を利用）
+- 人の操作は3つ: ①OOBE で管理用ローカル管理者を作成 ②USB の `Setup.cmd` をダブルクリック→UAC ③hosts.json の未使用ホスト名を番号で選択。以降自動（ホスト名変更・Tailscale・WAU・タスク登録・初回適用）。USB AutoRun は不可。
+- Tailscale 参加: ホスト名のロールで分岐。lending は USB 上の lending Tailnet 認証キーで無人参加（キーは Git に置かない、紛失時は無効化）。private / remote は自分の Tailnet にブラウザログイン。
+
+### lending 固有
+- マシン段が固定名の標準ローカルユーザーを1つ作成（パスワードは貸出ごとに管理者が設定）。
+- 返却時に端末上で `Start-Setup.ps1 -ResetLending`: ユーザーとプロファイルを削除→再作成。
+- 管理用ローカル管理者は非開示（端末ごとに別パスワード、Windows LAPS 検討）。
+
+## 実装順（private 1台＝検証用PCで動かしてから広げる）
+1. 定義の移行: パッケージ一覧の JSON 化、`fleet/hosts.json`、Install-Apps.ps1 のロール対応（挙動は今と同じ）
+2. 自動更新スクリプト: マシン段／ユーザー段への分割、タスク登録、ローカルログ、main/release 追従
+3. 管理サーバー＋ダッシュボード（remote 機）
+4. WAU 許可リスト、choco 自作パッケージのサーバー配信化
+5. LGPO 層（base / remote / lending）
+6. USB 導入（Setup.cmd・ホスト名選択・Tailnet ごとの参加方法）
+7. lending 仕上げ: remote 機の lending Tailnet への共有と `autogroup:shared` 制限、lending Tailnet の ACL、利用者アカウントと -ResetLending
+
+## 主に触るファイル
+- `windows/Start-Setup.ps1`（-Update の中身差し替え、-ResetLending 追加）
+- `windows/installer/Install-Apps.ps1`、`windows/installer/packages/*.ps1` → `fleet/packages/*.json`
+- `windows/installer/packages/local/bartender/tools/chocolateyInstall.ps1`（`Resolve-BartenderAsset` をサーバー URL＋sha256 に）
+- `windows/settings/Set-ServerMode.ps1`・`Set-WindowsSettings.ps1`（マシン段／LGPO との切り分け）
+- 新規: `fleet/hosts.json`、`fleet/lgpo/*.txt`、自動更新スクリプト本体（`windows/updater/`）、管理サーバー、ダッシュボード HTML、USB 用 `Setup.cmd`
+- Tailscale の ACL（2 Tailnet 分）は管理画面側。内容は docs に記録する
+
+## 検証
+- 各段階で `-DryRun` が使えることを維持し、検証用PC（main 追従）で実適用。
+- フェーズ1: 移行前後で Install-Apps.ps1 -DryRun の出力（導入対象一覧）が一致すること。
+- フェーズ2: タスクスケジューラから SYSTEM で実行→ログ確認、main に push→6時間以内（または手動トリガー）に適用 SHA が更新されること。
+- フェーズ3: レポートが `reports/<host>.json` に届き、ダッシュボードでズレと未報告PCが表示されること。
+- フェーズ4: sha256 を1文字変えたら非公開バイナリのインストールが拒否されること。
+- フェーズ7: lending PC から remote 機の 443 には届き、22/3389 には届かないこと。共有越しのレポートが受信され whois 照合が効くこと。lending PC 同士で ping が通らないこと。-ResetLending 後に前利用者のデータが残らないこと。
+
+## 決定の追記（フェーズ1・管理画面の試作）
+- bartender は `fleet/packages/tags/bartender.json` 専用。Default（private）に `-IncludeLocalApps` を付けても入らない。必要な端末は hosts.json で bartender タグを付ける。
+- `remote.json` は `private.json` と同じ内容。重複は許容する（dev タグへの集約はしない）。
+- 管理画面（`fleet/dashboard/`）は、パッケージ一覧と hosts.json に加えて `fleet/roles.json`（ロールごとの権限の説明と `lgpoLayers`）と `fleet/lgpo/<layer>.txt`（`LGPO.exe /parse` 形式。各項目の前に gpedit のパスを `;` コメントで書き、注記は `;!`）を読む。今は `fleet/dashboard/sample/` のサンプルで動く。
+
+## 決定の追記（フェーズ2・自動更新スクリプト）
+- 本体は `windows/updater/`。手順と確認方法は [updater/README.md](updater/README.md)。
+  - `Invoke-MachineUpdate.ps1`（マシン段）、`Invoke-UserUpdate.ps1`（ユーザー段）、`Register-Updater.ps1`（タスク登録・`-Unregister`）
+  - 判断ロジック（適用要否・未登録判定・レポート組み立て・outbox）は `UpdaterCore.psm1` に分け、`tests/` の Pester で確かめる。
+- GitHub の参照先（所有者・リポジトリ名）は `UpdaterCore.psm1` の1か所。API は未認証で、1回の実行で使うのはブランチ SHA の取得1回だけ。
+- 適用する条件は「ring の SHA が変わった」「hosts.json の role / ring / tags が変わった」「前回の全適用から24時間以上」のいずれか。
+  hosts.json は main から読むので、release の端末では台帳の変更が ring の SHA に現れないため、台帳の変化も条件に入れた。
+- `C:\ProgramData\PCManagement\` は継承を切り、SYSTEM・Administrators だけが書ける（Users は読み取りのみ）。
+  既定の ProgramData の権限では標準ユーザーがファイルを置けて、それを SYSTEM が実行しうるため。
+  このためユーザー段のログと状態は `%LOCALAPPDATA%\PCManagement\` に置く。
+- タスクは `bin\` のコピーを起動し、マシン段が適用のたびに新しいコミットの版で置き換える（自動更新スクリプト自身も更新される）。
+- 各スクリプト（Install-Apps.ps1 等）は子プロセスの PowerShell で動かす。手で実行したときと同じく、1つの文のエラーで全体が止まらない。
+- `Start-Setup.ps1 -Update` は、登録済みならマシン段のタスクを「今すぐ実行」（`force-next-run` を置いて SHA に関係なく適用）し、
+  終わるのを待ってユーザー段を本人の権限で流す。Setup-Wsl・Set-WindowsSettings・`-SyncSecrets` は段に入っていないので従来どおり続けて流す。
+- フェーズ2では、`-Prune` 相当の自動削除と WAU・LGPO はまだ段に入れていない（フェーズ4・5）。

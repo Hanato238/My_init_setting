@@ -1,0 +1,42 @@
+; LGPO text  layer: remote（常時稼働の開発サーバー）
+; コンピューターの構成 > 管理用テンプレート > システム > 電源の管理 > スリープの設定 > スリープ タイムアウトを指定する (電源接続時)
+Computer
+SOFTWARE\Policies\Microsoft\Power\PowerSettings\29F6C1DB-86DA-48C5-9FDB-F2B67B1F44DA
+ACSettingIndex
+DWORD:0
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > リモート デスクトップ サービス > リモート デスクトップ セッション ホスト > 接続 > ユーザーがリモート デスクトップ サービスを使用してリモート接続することを許可する
+Computer
+SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services
+fDenyTSConnections
+DWORD:0
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > エンドユーザー エクスペリエンスの管理 > 自動更新を構成する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+NoAutoUpdate
+DWORD:0
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > エンドユーザー エクスペリエンスの管理 > 自動更新を構成する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+AUOptions
+DWORD:4
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > エンドユーザー エクスペリエンスの管理 > 自動更新を構成する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+ScheduledInstallDay
+DWORD:0
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > エンドユーザー エクスペリエンスの管理 > 自動更新を構成する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+ScheduledInstallTime
+DWORD:3
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > Windows Update > Windows Update for Business > 品質更新プログラムを受け取るタイミングを選択する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate
+DeferQualityUpdatesPeriodInDays
+DWORD:0

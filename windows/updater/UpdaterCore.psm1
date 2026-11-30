@@ -1,0 +1,310 @@
+﻿# Shared logic for the auto-update scripts (Invoke-MachineUpdate.ps1 / Invoke-UserUpdate.ps1).
+#
+# Everything here is plain PowerShell with no Windows-only calls (no registry, no
+# scheduled tasks, no winget/choco), so it can be unit-tested with Pester on any OS
+# (see tests/UpdaterCore.Tests.ps1). Windows-specific work stays in the scripts.
+# No LLM / AI service is involved anywhere: decisions are simple SHA and time checks.
+#
+# Compatible with Windows PowerShell 5.1: watch out for one-element arrays being
+# unrolled by the pipeline / function return (use `,$list` or @() at the call site).
+
+# --- Repository ---
+# The only place that names the GitHub repository. Public repo, unauthenticated API
+# (60 requests/hour/IP); each run uses at most one API call.
+$script:RepoOwner = 'Hanato238'
+$script:RepoName  = 'My_init_setting'
+
+function Get-FleetUrl {
+    param(
+        [Parameter(Mandatory)][ValidateSet('Hosts', 'Branch', 'Zip')][string]$Kind,
+        [string]$Ref = 'main'
+    )
+    switch ($Kind) {
+        # hosts.json always comes from main, whatever ring the host follows.
+        'Hosts'  { return "https://raw.githubusercontent.com/$script:RepoOwner/$script:RepoName/main/fleet/hosts.json" }
+        'Branch' { return "https://api.github.com/repos/$script:RepoOwner/$script:RepoName/branches/$Ref" }
+        'Zip'    { return "https://github.com/$script:RepoOwner/$script:RepoName/archive/$Ref.zip" }
+    }
+}
+
+# Folder name GitHub uses inside archive/<sha>.zip.
+function Get-ZipRootName([string]$Sha) { return "$script:RepoName-$Sha" }
+
+function Test-CommitSha([string]$Sha) { return [bool]($Sha -match '^[0-9a-f]{40}$') }
+
+# --- Host ledger (fleet/hosts.json) ---
+# Returns @{ Role; Ring; Tags } for the host, or $null when it is not registered.
+# Throws when the entry exists but is malformed, so a typo never gets applied.
+# Property lookup on PSCustomObject is case-insensitive, matching $env:COMPUTERNAME.
+function Get-HostEntry {
+    param([Parameter(Mandatory)]$Hosts, [Parameter(Mandatory)][string]$HostName)
+    $prop = $Hosts.PSObject.Properties[$HostName]
+    if ($null -eq $prop) { return $null }
+    $e = $prop.Value
+    if ($e.role -notin 'private', 'remote', 'lending') { throw "hosts.json: invalid role '$($e.role)' for $HostName" }
+    if ([string]$e.ring -notmatch '^[A-Za-z0-9._/-]+$') { throw "hosts.json: invalid ring '$($e.ring)' for $HostName" }
+    $tags = @()
+    if ($null -ne $e.tags) { $tags = @($e.tags | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    return @{ Role = [string]$e.role; Ring = [string]$e.ring; Tags = $tags }
+}
+
+# lending PCs live in their own Tailnet; everything else is in the owner's.
+function Get-TailnetName([string]$Role) {
+    if (-not $Role) { return $null }
+    if ($Role -eq 'lending') { return 'lending' }
+    return 'own'
+}
+
+# --- Apply decision ---
+# Apply when forced, when the ring moved to a new commit, when the host's role / ring /
+# tags changed in hosts.json (hosts.json lives on main, so a release host's ring SHA
+# does not move), or when the last full apply is older than $IntervalHours (daily
+# drift correction). Otherwise report only.
+# $State is the object read from state.json (or $null on the first run).
+function Test-ApplyNeeded {
+    param(
+        $State,
+        [Parameter(Mandatory)][string]$RemoteSha,
+        [Parameter(Mandatory)][datetime]$Now,
+        $Entry = $null,
+        [int]$IntervalHours = 24,
+        [switch]$Force
+    )
+    if ($Force) { return @{ Apply = $true; Reason = 'forced' } }
+    if ($null -eq $State -or -not $State.appliedSha) { return @{ Apply = $true; Reason = 'first-run' } }
+    if ($State.appliedSha -ne $RemoteSha) { return @{ Apply = $true; Reason = 'sha-changed' } }
+    if ($Entry -and (Get-EntryKey $Entry.Role $Entry.Ring $Entry.Tags) -ne (Get-EntryKey $State.role $State.ring $State.tags)) {
+        return @{ Apply = $true; Reason = 'host-changed' }
+    }
+
+    $last = ConvertTo-DateTimeOrNull $State.lastFullApplyAt
+    if ($null -eq $last) { return @{ Apply = $true; Reason = 'interval-elapsed' } }
+    if (($Now - $last).TotalHours -ge $IntervalHours) { return @{ Apply = $true; Reason = 'interval-elapsed' } }
+    return @{ Apply = $false; Reason = 'up-to-date' }
+}
+
+function Get-EntryKey($Role, $Ring, $Tags) {
+    return '{0}|{1}|{2}' -f $Role, $Ring, ((@($Tags) | Where-Object { $_ } | Sort-Object) -join ',')
+}
+
+function ConvertTo-DateTimeOrNull($Value) {
+    if ($null -eq $Value -or "$Value" -eq '') { return $null }
+    # ConvertFrom-Json in pwsh 7 already turns ISO strings into [datetime].
+    if ($Value -is [datetime]) { return $Value }
+    $parsed = [datetimeoffset]::MinValue
+    if ([datetimeoffset]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+        return $parsed.LocalDateTime
+    }
+    return $null
+}
+
+# ISO 8601 with offset, the format the dashboard reads (e.g. 2026-11-29T08:41:00+09:00).
+function Format-IsoTime([datetime]$Time) { return $Time.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture) }
+
+# --- State file (state.json) ---
+function Read-UpdaterState([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    try {
+        return Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Warning "Could not parse state ${Path}: $_"
+        return $null
+    }
+}
+
+function Save-UpdaterState {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][System.Collections.IDictionary]$State)
+    Write-Utf8File -Path $Path -Text ($State | ConvertTo-Json -Depth 5)
+}
+
+# UTF-8 without BOM (Set-Content -Encoding UTF8 adds a BOM on 5.1).
+function Write-Utf8File([string]$Path, [string]$Text) {
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false))
+}
+
+# --- Installed package lists (for the report) ---
+# `winget export --include-versions` JSON -> @(@{ id; version }).
+function ConvertFrom-WingetExport([string]$Json) {
+    $list = @()
+    if (-not $Json) { return , $list }
+    $data = $Json | ConvertFrom-Json
+    foreach ($src in @($data.Sources)) {
+        foreach ($pkg in @($src.Packages)) {
+            if ($pkg -and $pkg.PackageIdentifier) {
+                $list += [ordered]@{ id = [string]$pkg.PackageIdentifier; version = [string]$pkg.Version }
+            }
+        }
+    }
+    return , $list
+}
+
+# `choco list -r` lines ("id|version") -> @(@{ id; version }).
+function ConvertFrom-ChocoList([string[]]$Lines) {
+    $list = @()
+    foreach ($line in @($Lines)) {
+        if ($line -match '^([^|\s]+)\|(.+)$') {
+            $list += [ordered]@{ id = $Matches[1]; version = $Matches[2].Trim() }
+        }
+    }
+    return , $list
+}
+
+# --- Report ---
+# One entry of reports[] in fleet/dashboard/sample/reports.json. Key order and names
+# must stay in sync with fleet/dashboard/index.html.
+function New-UpdateReport {
+    param(
+        [Parameter(Mandatory)][string]$HostName,
+        $Entry,                 # Get-HostEntry result, or $null for an unregistered host
+        [string]$AppliedSha,
+        [Parameter(Mandatory)][datetime]$Now,
+        [bool]$RebootPending = $false,
+        $Winget = @(),
+        $Choco  = @(),
+        $Failures = @()
+    )
+    $role = $null; $ring = $null
+    if ($Entry) { $role = $Entry.Role; $ring = $Entry.Ring }
+    $sha = $null
+    if ($AppliedSha) { $sha = $AppliedSha }
+    return [ordered]@{
+        host          = $HostName
+        role          = $role
+        tailnet       = Get-TailnetName $role
+        ring          = $ring
+        appliedSha    = $sha
+        reportedAt    = Format-IsoTime $Now
+        rebootPending = $RebootPending
+        packages      = [ordered]@{ winget = @($Winget); choco = @($Choco) }
+        failures      = @($Failures)
+    }
+}
+
+function New-Failure([string]$Step, [string]$Message) { return [ordered]@{ step = $Step; message = $Message } }
+
+function ConvertTo-ReportJson($Report) { return ($Report | ConvertTo-Json -Depth 6) }
+
+# --- Sending / outbox ---
+# Phase 2 has no server yet: with no endpoint, or when sending fails, the report is
+# kept in the outbox for phase 3 to deliver. $Sender is injected so tests can fake it.
+function Save-ReportToOutbox {
+    param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][string]$OutboxDir, [Parameter(Mandatory)][datetime]$Now)
+    $name = '{0}-{1}.json' -f $Report.host, $Now.ToString('yyyyMMddTHHmmss', [Globalization.CultureInfo]::InvariantCulture)
+    $path = Join-Path $OutboxDir $name
+    Write-Utf8File -Path $path -Text (ConvertTo-ReportJson $Report)
+    return $path
+}
+
+function Submit-UpdateReport {
+    param(
+        [Parameter(Mandatory)]$Report,
+        [string]$Endpoint,
+        [Parameter(Mandatory)][string]$OutboxDir,
+        [Parameter(Mandatory)][datetime]$Now,
+        [scriptblock]$Sender = { param($Url, $Json) Invoke-RestMethod -Uri $Url -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -ContentType 'application/json; charset=utf-8' -UseBasicParsing | Out-Null }
+    )
+    if (-not $Endpoint) {
+        return @{ Sent = $false; Reason = 'no-endpoint'; Path = (Save-ReportToOutbox -Report $Report -OutboxDir $OutboxDir -Now $Now) }
+    }
+    try {
+        & $Sender $Endpoint (ConvertTo-ReportJson $Report)
+        return @{ Sent = $true; Reason = 'sent'; Path = $null }
+    } catch {
+        return @{ Sent = $false; Reason = "send-failed: $($_.Exception.Message)"; Path = (Save-ReportToOutbox -Report $Report -OutboxDir $OutboxDir -Now $Now) }
+    }
+}
+
+# --- Logs ---
+function Get-LogPath([string]$LogDir, [string]$Prefix, [datetime]$Now) {
+    return Join-Path $LogDir ('{0}-{1}.log' -f $Prefix, $Now.ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture))
+}
+
+# Deletes <Prefix>-YYYYMMDD.log files whose date (from the name) is $Days or more
+# before $Now. Returns the removed paths.
+function Remove-OldLogs {
+    param([Parameter(Mandatory)][string]$LogDir, [string]$Prefix = 'update', [int]$Days = 30, [Parameter(Mandatory)][datetime]$Now)
+    $removed = @()
+    if (-not (Test-Path -LiteralPath $LogDir)) { return , $removed }
+    $cutoff = $Now.Date.AddDays(-$Days)
+    foreach ($f in Get-ChildItem -LiteralPath $LogDir -Filter "$Prefix-*.log" -File) {
+        if ($f.Name -notmatch "^$([regex]::Escape($Prefix))-(\d{8})\.log$") { continue }
+        $date = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
+        if ($date -le $cutoff) {
+            Remove-Item -LiteralPath $f.FullName -Force
+            $removed += $f.FullName
+        }
+    }
+    return , $removed
+}
+
+# Writes "yyyy-MM-dd HH:mm:ss message" to the log file (when given) and the console.
+function Write-UpdaterLog([string]$Path, [string]$Message) {
+    $line = '{0} {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture), $Message
+    Write-Host $line
+    if ($Path) { Add-Content -LiteralPath $Path -Value $line -Encoding UTF8 }
+}
+
+# --- Running the setup scripts ---
+# Each setup script runs in its own PowerShell process (the same executable as the
+# caller: powershell.exe under the task, pwsh on Linux for -DryRun checks), so it
+# behaves exactly as when run by hand: an error that ends one statement does not
+# abort the whole script, as it would inside the caller's try/catch.
+# Builds the -Command text for -EncodedCommand. Values are single-quoted literals.
+function ConvertTo-ScriptCommand {
+    param([Parameter(Mandatory)][string]$ScriptPath, [System.Collections.IDictionary]$Params = @{})
+    $quote = { param($v) "'" + ([string]$v -replace "'", "''") + "'" }
+    $parts = @('&', (& $quote $ScriptPath))
+    foreach ($key in @($Params.Keys | Sort-Object)) {
+        if ($key -notmatch '^[A-Za-z][A-Za-z0-9]*$') { throw "invalid parameter name '$key'" }
+        $v = $Params[$key]
+        if ($v -is [bool] -or $v -is [switch]) {
+            $parts += '-{0}:${1}' -f $key, ([bool]$v).ToString().ToLowerInvariant()
+        } elseif ($v -is [array]) {
+            $items = @($v | ForEach-Object { & $quote $_ })
+            $parts += '-{0} @({1})' -f $key, ($items -join ',')
+        } else {
+            $parts += '-{0} {1}' -f $key, (& $quote $v)
+        }
+    }
+    return ($parts -join ' ')
+}
+
+# Runs the script in a child process, passing each output line to $OnLine. Returns 0
+# when the script ran to the end, non-zero when an uncaught error stopped it. The
+# script's own exit code is not used: it would mostly be the last winget / choco
+# exit code, which is non-zero for harmless cases such as "no upgrade available".
+function Invoke-ScriptProcess {
+    param([Parameter(Mandatory)][string]$ScriptPath, [System.Collections.IDictionary]$Params = @{}, [scriptblock]$OnLine = { param($l) Write-Host $l })
+    $exe = (Get-Process -Id $PID).Path
+    # *>&1 turns Write-Host / warnings / errors into plain stdout lines, so nothing goes
+    # straight to the console past the pipe (the host would otherwise decide).
+    $command = "`$ProgressPreference = 'SilentlyContinue'; " + (ConvertTo-ScriptCommand -ScriptPath $ScriptPath -Params $Params) +
+        ' *>&1 | ForEach-Object { "$_" }; exit 0'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    & $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1 | ForEach-Object { & $OnLine "$_" }
+    return $LASTEXITCODE
+}
+
+# --- Lock ---
+# Holding the file open with FileShare.None is the lock: a second run fails to open
+# it, and the OS releases it if the process dies, so there is no stale-lock cleanup.
+# Returns the open stream (dispose it to unlock) or $null when already locked.
+function Enter-UpdaterLock([string]$Path) {
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    try {
+        return [System.IO.File]::Open($Path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    } catch [System.IO.IOException] {
+        return $null
+    }
+}
+
+function Exit-UpdaterLock($Lock) { if ($Lock) { $Lock.Dispose() } }
+
+Export-ModuleMember -Function Get-FleetUrl, Get-ZipRootName, Test-CommitSha, Get-HostEntry, Get-TailnetName,
+    Test-ApplyNeeded, ConvertTo-DateTimeOrNull, Format-IsoTime, Read-UpdaterState, Save-UpdaterState, Write-Utf8File,
+    ConvertFrom-WingetExport, ConvertFrom-ChocoList, New-UpdateReport, New-Failure, ConvertTo-ReportJson,
+    Save-ReportToOutbox, Submit-UpdateReport, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock

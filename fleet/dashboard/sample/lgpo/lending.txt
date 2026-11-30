@@ -1,0 +1,20 @@
+; LGPO text  layer: lending（貸出PC）
+; コンピューターの構成 > 管理用テンプレート > システム > リムーバブル記憶域へのアクセス > すべてのリムーバブル記憶域クラス: すべてのアクセスを拒否
+;! USB で導入し直すときは、この値を一時的に解除する
+Computer
+SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices
+Deny_All
+DWORD:1
+
+; コンピューターの構成 > 管理用テンプレート > Windows コンポーネント > ストア > ストア アプリケーションをオフにする
+;! Enterprise / Education エディションでのみ有効
+Computer
+SOFTWARE\Policies\Microsoft\WindowsStore
+RemoveWindowsStore
+DWORD:1
+
+; ユーザーの構成 > 管理用テンプレート > コントロール パネル > コントロール パネルと PC 設定へのアクセスを禁止する
+User
+Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+NoControlPanel
+DWORD:1

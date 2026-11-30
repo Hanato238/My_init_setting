@@ -1,6 +1,9 @@
 ﻿param([switch]$Update, [switch]$DryRun, [string]$Profile = '', [switch]$IncludeLocalApps,
       [switch]$Prune, [switch]$Force,
-      [ValidateSet('winget', 'choco', 'npm', 'uv', 'cargo')][string[]]$Only = @())
+      [ValidateSet('winget', 'choco', 'npm', 'uv', 'cargo')][string[]]$Only = @(),
+      [ValidateSet('private', 'remote', 'lending')][string]$Role = '',
+      [string[]]$Tags = @(),
+      [ValidateSet('Machine', 'User', 'All')][string]$Scope = 'All')
 
 Set-ExecutionPolicy Bypass -Scope Process -Force
 
@@ -51,21 +54,74 @@ function Save-InstalledManifest {
     $payload | ConvertTo-Json | Set-Content -Path $manifestFile -Encoding UTF8
 }
 
-if ($Profile -eq 'Clinic') {
-    . "$PSScriptRoot\packages\winget-packages-clinic.ps1"
-    . "$PSScriptRoot\packages\choco-packages-clinic.ps1"
-    $npmPackages = @()
-    $uvToolPackages = @()
-    $cargoPackages = @()
-} else {
-    . "$PSScriptRoot\packages\winget-packages.ps1"
-    . "$PSScriptRoot\packages\choco-packages.ps1"
-    . "$PSScriptRoot\packages\npm-packages.ps1"
-    . "$PSScriptRoot\packages\uv-packages.ps1"
-    . "$PSScriptRoot\packages\cargo-packages.ps1"
+# --- Package lists (fleet/packages/*.json) ---
+# The target set is base.json + <role>.json + tags/<tag>.json (union, first
+# occurrence wins the order). Every key is optional in each file. The legacy
+# -Profile values map onto roles: Default -> private, Clinic -> lending + bartender.
+$fleetPackagesDir = Join-Path $PSScriptRoot '..\..\fleet\packages'
+$packageKeys      = 'winget', 'choco', 'local', 'npm', 'uv', 'cargo'
+
+# Legacy profile name <-> role/tags. The manifest keeps recording the legacy name
+# when the role/tags match one, so -Prune still lines up with existing manifests.
+$legacyProfiles = [ordered]@{
+    Default = @{ Role = 'private'; Tags = @() }
+    Clinic  = @{ Role = 'lending'; Tags = @('bartender') }
 }
 
-$effectiveProfile = if ($Profile -eq 'Clinic') { 'Clinic' } else { 'Default' }
+function Read-PackageFile([string]$Path) {
+    if (-not (Test-Path $Path)) { throw "Package list not found: $Path" }
+    $json = Get-Content $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    $lists = @{}
+    foreach ($key in $packageKeys) {
+        # A missing key is $null, and @($null) would be a one-element array. Assigned
+        # without an if-expression, which would unroll a one-element array to a scalar.
+        $lists[$key] = @()
+        if ($null -ne $json.$key) { $lists[$key] = @($json.$key | Where-Object { $_ }) }
+    }
+    return $lists
+}
+
+function Get-PackageLists([string]$RoleName, [string[]]$TagNames) {
+    $files = @((Join-Path $fleetPackagesDir 'base.json'), (Join-Path $fleetPackagesDir "$RoleName.json"))
+    foreach ($tag in $TagNames) { $files += Join-Path $fleetPackagesDir "tags\$tag.json" }
+
+    $merged = @{}
+    foreach ($key in $packageKeys) { $merged[$key] = @() }
+    foreach ($file in $files) {
+        $lists = Read-PackageFile $file
+        foreach ($key in $packageKeys) {
+            foreach ($id in $lists[$key]) {
+                if ($id -notin $merged[$key]) { $merged[$key] += $id }
+            }
+        }
+    }
+    return $merged
+}
+
+if (-not $Role) {
+    $legacy = if ($Profile -eq 'Clinic') { $legacyProfiles.Clinic } else { $legacyProfiles.Default }
+    $Role = $legacy.Role
+    $Tags = @($legacy.Tags) + @($Tags)
+}
+$Tags = @($Tags | Where-Object { $_ } | Select-Object -Unique)
+
+$packageLists   = Get-PackageLists $Role $Tags
+$wingetPackages = $packageLists.winget
+$chocoPackages  = $packageLists.choco
+$localPackages  = $packageLists.local
+$npmPackages    = $packageLists.npm
+$uvToolPackages = $packageLists.uv
+$cargoPackages  = $packageLists.cargo
+
+$effectiveProfile = (@($Role) + @($Tags | Sort-Object)) -join '+'
+foreach ($name in $legacyProfiles.Keys) {
+    $p = $legacyProfiles[$name]
+    if ($p.Role -eq $Role -and ((@($p.Tags) | Sort-Object) -join '+') -eq ((@($Tags) | Sort-Object) -join '+')) {
+        $effectiveProfile = $name
+    }
+}
+Write-Host "Package set: role=$Role tags=$($Tags -join ',') (profile '$effectiveProfile')" -ForegroundColor DarkGray
+
 $currentLists = @{
     winget = @($wingetPackages)
     choco  = @($chocoPackages)
@@ -75,8 +131,18 @@ $currentLists = @{
 }
 
 # When -Only is omitted, every manager runs (unchanged default behavior).
+# -Scope splits the run for the auto-update scripts (windows/updater/): Machine is the
+# SYSTEM stage (winget, choco and packages\local), User is the per-user logon stage
+# (npm, uv, cargo and the PowerShell modules). All (default) runs both, as before.
 $allManagers    = 'winget', 'choco', 'npm', 'uv', 'cargo'
+$scopeManagers  = @{ Machine = @('winget', 'choco'); User = @('npm', 'uv', 'cargo'); All = $allManagers }
 $activeManagers = if ($Only.Count -gt 0) { $Only } else { $allManagers }
+$activeManagers = @($activeManagers | Where-Object { $_ -in $scopeManagers[$Scope] })
+
+function Get-SkipReason([string]$Manager) {
+    if ($Only.Count -gt 0 -and $Only -notcontains $Manager) { return 'not in -Only list' }
+    return "not in -Scope $Scope"
+}
 
 # --- winget ---
 if ($activeManagers -contains 'winget') {
@@ -106,7 +172,7 @@ if ($activeManagers -contains 'winget') {
     }
     Write-Host "$wingetAction via Winget has been finished"
 } else {
-    Write-Host "Skipping winget (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping winget ($(Get-SkipReason 'winget'))." -ForegroundColor DarkGray
 }
 
 # Refresh PATH and nvm env vars so subsequent commands can find nvm/choco
@@ -155,21 +221,22 @@ if ($activeManagers -contains 'choco') {
     # Chocolatey community repository (proprietary installers, private tools, etc.). Each
     # subfolder holds only a .nuspec + tools\*.ps1 (no bundled binaries - those are downloaded
     # at install time, or looked up in an external asset location; see
-    # packages\local\README.md). Opt-in via -IncludeLocalApps since some of these packages
+    # packages\local\README.md). Which of them to install comes from the "local" key of
+    # the package lists. Opt-in via -IncludeLocalApps since some of these packages
     # (e.g. bartender) require assets to be staged on the machine beforehand.
     if ($IncludeLocalApps) {
         $localPackagesDir = Join-Path $PSScriptRoot 'packages\local'
-        $localPackageFolders = if (Test-Path $localPackagesDir) { Get-ChildItem -Path $localPackagesDir -Directory } else { @() }
 
-        if ($localPackageFolders.Count -gt 0) {
+        if ($localPackages.Count -gt 0) {
             Write-Host "$chocoAction local apps via Chocolatey..." -ForegroundColor Cyan
             $localFeedDir = Join-Path $env:TEMP 'choco-local-feed'
             if (-not $DryRun) { New-Item -ItemType Directory -Path $localFeedDir -Force | Out-Null }
 
-            foreach ($pkgDir in $localPackageFolders) {
-                $nuspec = Get-ChildItem -Path $pkgDir.FullName -Filter '*.nuspec' | Select-Object -First 1
+            foreach ($localId in $localPackages) {
+                $pkgDir = Join-Path $localPackagesDir $localId
+                $nuspec = if (Test-Path $pkgDir) { Get-ChildItem -Path $pkgDir -Filter '*.nuspec' | Select-Object -First 1 }
                 if (-not $nuspec) {
-                    Write-Warning "No .nuspec found in $($pkgDir.FullName), skipping."
+                    Write-Warning "No .nuspec found in $pkgDir, skipping."
                     continue
                 }
                 $pkgId = $nuspec.BaseName
@@ -182,17 +249,20 @@ if ($activeManagers -contains 'choco') {
                 }
             }
             Write-Host "$chocoAction local apps via Chocolatey has been finished"
+        } else {
+            Write-Host "No local apps in the package lists for role '$Role'." -ForegroundColor DarkGray
         }
     } else {
         Write-Host "Skipping local apps (use -IncludeLocalApps to install bartender/orca)." -ForegroundColor DarkGray
     }
 } else {
-    Write-Host "Skipping choco (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping choco ($(Get-SkipReason 'choco'))." -ForegroundColor DarkGray
 }
 
 # --- PowerShell modules ---
 # Not tied to a specific package manager, so it only runs on a full (no -Only) run.
-if ($Only.Count -eq 0) {
+# Installed with -Scope CurrentUser, so it belongs to the User scope.
+if ($Only.Count -eq 0 -and $Scope -ne 'Machine') {
     Write-Host "$(if ($Update) { 'Updating' } else { 'Installing' }) PowerShell modules..." -ForegroundColor Cyan
     if ($DryRun) {
         if ($Update) {
@@ -212,7 +282,8 @@ if ($Only.Count -eq 0) {
         Register-SecretVault -Name LocalStore -ModuleName Microsoft.PowerShell.SecretStore -DefaultVault
     }
 } else {
-    Write-Host "Skipping PowerShell modules (only runs on a full, non -Only run)." -ForegroundColor DarkGray
+    $reason = if ($Only.Count -gt 0) { 'only runs on a full, non -Only run' } else { "not in -Scope $Scope" }
+    Write-Host "Skipping PowerShell modules ($reason)." -ForegroundColor DarkGray
 }
 
 if ($activeManagers -contains 'npm') {
@@ -243,7 +314,7 @@ if ($activeManagers -contains 'npm') {
         }
     }
 } else {
-    Write-Host "Skipping Node.js/npm (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping Node.js/npm ($(Get-SkipReason 'npm'))." -ForegroundColor DarkGray
 }
 
 # --- uv tool packages ---
@@ -264,7 +335,7 @@ if ($activeManagers -contains 'uv') {
         }
     }
 } else {
-    Write-Host "Skipping uv (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping uv ($(Get-SkipReason 'uv'))." -ForegroundColor DarkGray
 }
 
 # --- cargo packages ---
@@ -294,7 +365,7 @@ if ($activeManagers -contains 'cargo') {
         }
     }
 } else {
-    Write-Host "Skipping cargo (not in -Only list)." -ForegroundColor DarkGray
+    Write-Host "Skipping cargo ($(Get-SkipReason 'cargo'))." -ForegroundColor DarkGray
 }
 
 # --- Reconcile: remove packages dropped from the lists ---

@@ -2,6 +2,9 @@
 
 PowerShell を使って Windows 11 の開発環境を一括構築するためのスクリプト群。
 
+複数台（private / remote / lending）への一括適用・自律更新の設計は [FLEET.md](FLEET.md) を参照。
+各PCで定期的に構成を適用する自動更新スクリプト（タスクスケジューラ）は [updater/README.md](updater/README.md) を参照。
+
 ## エントリーポイント
 
 PowerShell を**管理者として**起動してから実行する:
@@ -22,7 +25,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 | `Start-Setup.ps1` | 初回セットアップ（Office なし） |
 | `Start-Setup.ps1 -IncludeOffice` | 初回セットアップ（Office 含む） |
 | `Start-Setup.ps1 -IncludeLocalApps` | 初回セットアップ（非公開ローカルアプリ含む。[詳細](installer/packages/local/README.md)） |
-| `Start-Setup.ps1 -Update` | パッケージ更新＋設定再適用 |
+| `Start-Setup.ps1 -Update` | パッケージ更新＋設定再適用（自動更新スクリプトが登録済みなら、マシン段とユーザー段を今すぐ実行。[詳細](updater/README.md)） |
 | `Start-Setup.ps1 -Update -SyncSecrets` | 更新＋Bitwarden 同期 |
 | `Start-Setup.ps1 -SyncSecrets` | Bitwarden → SecretStore 同期のみ |
 | `Start-Setup.ps1 -DryRun` | 変更なしで実行内容を確認 |
@@ -34,7 +37,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 
 #### パッケージ整合（prune）
 
-`-Prune` を付けると、`installer/packages/*.ps1` から**削除した**パッケージを実機からアンインストールする。
+`-Prune` を付けると、パッケージ一覧（`fleet/packages/*.json`）から**削除した**パッケージを実機からアンインストールする。
 
 **仕組み**
 
@@ -47,7 +50,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 **運用フロー**
 
 ```powershell
-# 1. 不要になったパッケージを installer/packages/choco-packages.ps1 等から削除
+# 1. 不要になったパッケージを fleet/packages/private.json 等から削除
 # 2. 何が消えるか確認
 Start-Setup.ps1 -Prune -DryRun
 # 3. 実行（各パッケージごとに y/N を確認）
@@ -145,6 +148,28 @@ Chocolatey 経由でアプリを一括インストールし、npm でグロー�
 & .\installer\Install-Apps.ps1 -Only choco,npm
 ```
 
+`-Scope Machine|User|All` は自動更新スクリプト用の分割で、既定の `All` は従来どおり全部実行する。
+`Machine` は winget / choco / `packages/local`（SYSTEM で動くマシン段）、`User` は npm / uv / cargo と
+PowerShell モジュール（ログオン時のユーザー段）だけを実行する。`-Only` と併用すると両方の条件に合うものだけになる。
+
+**パッケージ一覧（ロール別 JSON）:**
+
+導入対象はリポジトリルートの `fleet/packages/` に JSON で置く。形式は
+`{"winget":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}`（キーは省略可）で、
+`base.json` ＋ `<role>.json` ＋ `tags/<tag>.json` を合成したものが導入対象になる。
+`local` は `installer/packages/local/` の自作パッケージ ID で、`-IncludeLocalApps` 指定時だけ導入する。
+
+| 指定 | 合成されるファイル |
+|------|-----------------|
+| `-Role private` | base + private |
+| `-Role remote` | base + remote（中身は private と同じ） |
+| `-Role lending -Tags bartender` | base + lending + tags/bartender |
+| `-Profile Default`（または未指定） | `-Role private` と同じ（互換用） |
+| `-Profile Clinic` | `-Role lending -Tags bartender` と同じ（互換用） |
+
+`-Role` を指定した場合は `-Profile` より優先する。ホスト名 → ロールの台帳は `fleet/hosts.json`
+（自動更新スクリプトがここから自分のロールを読む）。
+
 Chocolatey 自体は winget（`Chocolatey.Chocolatey`）経由でインストールされるため、
 `-Only choco` を choco 未インストールの環境で単体使用すると失敗する。
 
@@ -170,7 +195,7 @@ Chocolatey 自体は winget（`Chocolatey.Chocolatey`）経由でインストー
 
 **cargo パッケージ:**
 
-`installer/packages/cargo-packages.ps1` に定義する。現在は空。`cargo install` はネイティブ依存の
+`fleet/packages/*.json` の `cargo` キーに定義する。現在は空。`cargo install` はネイティブ依存の
 リンクに MSVC リンカ（Visual Studio Build Tools）が要り、それ無しでは失敗するため、唯一の利用者だった
 `bws` はビルド済みバイナリを配る `packages/local/bws`（下記）へ移した。`Rustlang.Rustup` は
 将来用に winget リストへ残してある。

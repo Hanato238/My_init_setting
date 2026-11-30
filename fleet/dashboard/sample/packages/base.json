@@ -1,0 +1,1 @@
+{ "winget": ["Tailscale.Tailscale", "Google.Chrome", "Git.Git", "Microsoft.WindowsTerminal"], "choco": ["chocolatey"] }
