@@ -13,3 +13,7 @@ windows/installer/packages/local/**/.claude/
 
 # Orca worktrees created inside the devcontainer (see .devcontainer/docker-compose.yml)
 /.worktrees/
+
+# Claude Code の引き継ぎメモ（/handoff skill が書き、SessionStart hook が読む）
+.claude/handoff.md
+.claude/handoff.prev.md

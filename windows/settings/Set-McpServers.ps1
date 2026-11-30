@@ -1,6 +1,6 @@
 ﻿param(
   [switch]$DryRun,
-  [string]$McpDir          = "$PSScriptRoot\..\..\shared\mcp.d",
+  [string]$McpFile         = "$PSScriptRoot\..\..\shared\mcp.json",
   [string]$ExtensionsPath  = "$PSScriptRoot\..\..\shared\.extensions.json",
   [string]$ClaudePath      = "$env:USERPROFILE\.claude.json",
   [string]$GeminiPath      = "$env:USERPROFILE\.gemini\settings.json"
@@ -18,17 +18,6 @@ function Ensure-JsonFile($path) {
     $utf8NoBom = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText($path, '{}', $utf8NoBom)
   }
-}
-
-function Merge-McpDir($dirPath) {
-  $combined = New-Object PSObject
-  foreach ($file in Get-ChildItem $dirPath -Filter '*.json' | Sort-Object Name) {
-    $data = Get-Content $file.FullName -Raw | ConvertFrom-Json
-    foreach ($prop in $data.PSObject.Properties) {
-      $combined | Add-Member -MemberType NoteProperty -Name $prop.Name -Value $prop.Value -Force
-    }
-  }
-  return $combined
 }
 
 function Set-McpServers($targetPath, $srcServers, [string[]]$keys) {
@@ -53,8 +42,8 @@ function Set-McpServers($targetPath, $srcServers, [string[]]$keys) {
   [System.IO.File]::WriteAllText($targetPath, ($targetData | ConvertTo-Json -Depth 10) + "`n", $utf8NoBom)
 }
 
-if (-not (Test-Path $McpDir)) {
-  Write-Error "MCP directory not found: $McpDir"
+if (-not (Test-Path $McpFile)) {
+  Write-Error "MCP config not found: $McpFile"
   return
 }
 
@@ -69,7 +58,7 @@ if ($DryRun) {
 }
 Write-Host ""
 
-$allServers = Merge-McpDir $McpDir
+$allServers = (Get-Content $McpFile -Raw | ConvertFrom-Json).mcpServers
 
 Write-Host "[ Claude Code ] $ClaudePath"
 Set-McpServers $ClaudePath $allServers $ClaudeMcpKeys

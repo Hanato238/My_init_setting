@@ -1,0 +1,21 @@
+{
+  "toolPermission": "request-review",
+  "enableTerminalSandbox": true,
+  "allowNonWorkspaceAccess": false,
+  "permissions": {
+    "deny": [
+      "read_file(/workspace/.env)",
+      "read_file(/home/node/.ssh)",
+      "read_file(/home/node/.claude)",
+      "read_file(/home/node/.gemini)",
+      "command(sudo)",
+      "command(rm -rf)",
+      "command(regex:.*(\\.env|\\.pem|\\.key|credential|secret).*)"
+    ],
+    "ask": [
+      "command(git push)",
+      "read_url(*)",
+      "execute_url(*)"
+    ]
+  }
+}

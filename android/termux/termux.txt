@@ -6,7 +6,7 @@ installer/install_llm_cli.sh     # パッケージ・Antigravity CLI (agy) イ�
 installer/initialize_security.sh # Bitwarden から API キー取得 (jq でパース)
 settings/set_workspace.sh        # ~/workspace 作成、.bash_profile に登録
 settings/set_aliases.sh          # .bashrc / .bash_profile 生成
-settings/set_mcp_servers.sh      # ../../../shared/mcp.d/*.json を統合し
+settings/set_mcp_servers.sh      # ../../../shared/mcp.json を
                                   # リポジトリ直下の mcp-config.json に書き出す
 setup.sh                         # 上記を順番に実行するエントリーポイント
 
@@ -47,7 +47,7 @@ Ubuntu 上で実行すると (pkg が無いので apt-get 経路になる) 次�
 
 ## 備考
 - MCP サーバ定義は Termux 専用ファイルを持たず、全プラットフォーム共通の
-  shared/mcp.d/*.json をそのままマージして使う。追加・変更はそちらを編集する。
+  shared/mcp.json をそのまま使う。追加・変更はそちらを編集する。
 - Windows の SecretStore 相当は ~/.secrets (パーミッション 600 で管理)
 - ~/.bash_profile 起動時に ~/.secrets を自動ロードして環境変数に注入
 - `--bind "$HOME":"$HOME"` で Termux の $HOME を Ubuntu 側にそのまま見せているため、

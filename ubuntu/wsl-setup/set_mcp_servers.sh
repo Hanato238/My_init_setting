@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MCP_DIR="$SCRIPT_DIR/../../shared/mcp.d"
+MCP_FILE="$SCRIPT_DIR/../../shared/mcp.json"
 
 if [[ -n "${2:-}" ]]; then
   CLAUDE_PATH="$2"
@@ -43,13 +43,13 @@ if ! command -v jq &>/dev/null; then
   exit 1
 fi
 
-if [[ ! -d "$MCP_DIR" ]]; then
-  echo "Error: MCP directory not found: $MCP_DIR" >&2
+if [[ ! -f "$MCP_FILE" ]]; then
+  echo "Error: MCP config not found: $MCP_FILE" >&2
   exit 1
 fi
 
-# Merge all mcp.d JSON files into a combined mcpServers structure
-combined_json=$(jq -s 'reduce .[] as $f ({}; . * $f) | {"mcpServers": .}' "$MCP_DIR"/*.json)
+# shared/mcp.json is already {"mcpServers": {...}}
+combined_json=$(jq . "$MCP_FILE")
 
 echo "[ Claude ] $CLAUDE_PATH"
 merge_mcp_servers "$CLAUDE_PATH" "$combined_json"

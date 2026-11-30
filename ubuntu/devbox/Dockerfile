@@ -5,7 +5,7 @@
 # *inside* this container, displayed on the Windows desktop via WSLg socket
 # passthrough - see setup.sh's GUI_DOCKER_ARGS and README.md. This replaces
 # the Windows+PowerShell host-browser-orchestration design (CDP proxy /
-# docker cp of credentials) used by claude_container_template/.devcontainer/:
+# docker cp of credentials) used by the old claude_container_template:
 # with WSLg, the browser can just run where the CLI runs.
 #
 # Package lists live under packages/ (one file per package manager,

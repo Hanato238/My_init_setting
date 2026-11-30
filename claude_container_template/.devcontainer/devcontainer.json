@@ -1,9 +1,0 @@
-{
-  "name": "Claude Template",
-  "dockerComposeFile": "docker-compose.yml",
-  "service": "node",
-  "workspaceFolder": "/workspace",
-  "postStartCommand": "zellij",
-  "containerUser": "node",
-  "remoteUser": "node"
-}

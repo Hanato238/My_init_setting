@@ -13,7 +13,7 @@ set -e
 # Windows desktop. This is what lets a future nlm-login/gws-login run
 # *inside* the container itself, instead of needing a Windows-host browser +
 # CDP proxy / docker cp credential hand-off like
-# claude_container_template/.devcontainer/ does - the container becomes its
+# the old claude_container_template did - the container becomes its
 # own self-contained "host" for these logins. See GUI_DOCKER_ARGS below and
 # README.md.
 #

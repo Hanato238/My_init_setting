@@ -1,9 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# set_mcp_servers.sh - Merge shared/mcp.d MCP server definitions into mcp-config.json at the project root
+# set_mcp_servers.sh - Copy shared/mcp.json MCP server definitions into mcp-config.json at the project root
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MCP_DIR="$SCRIPT_DIR/../../../shared/mcp.d"
+MCP_FILE="$SCRIPT_DIR/../../../shared/mcp.json"
 OUTPUT_PATH="$SCRIPT_DIR/../../../mcp-config.json"
 
 if ! command -v jq &>/dev/null; then
@@ -15,12 +15,12 @@ if ! command -v jq &>/dev/null; then
     fi
 fi
 
-if [ ! -d "$MCP_DIR" ]; then
-    echo "Error: MCP directory not found: $MCP_DIR" >&2
+if [ ! -f "$MCP_FILE" ]; then
+    echo "Error: MCP config not found: $MCP_FILE" >&2
     exit 1
 fi
 
-echo "[ Antigravity CLI ] Merging MCP servers from $MCP_DIR..."
-jq -s 'reduce .[] as $f ({}; . * $f) | {"mcpServers": .}' "$MCP_DIR"/*.json > "$OUTPUT_PATH"
+echo "[ Antigravity CLI ] Copying MCP servers from $MCP_FILE..."
+jq . "$MCP_FILE" > "$OUTPUT_PATH"
 
 echo "Done: $(jq -r '.mcpServers | keys | join(", ")' "$OUTPUT_PATH") -> $OUTPUT_PATH"

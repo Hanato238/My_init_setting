@@ -201,7 +201,7 @@ bash wsl-setup/setup.sh security && source ~/.secrets
 
 ### `set_mcp_servers.sh` — Claude Code MCPサーバー設定
 
-`shared/mcp.d/*.json` の内容をマージし、`~/.claude.json` の`mcpServers`に反映する。
+`shared/mcp.json` の内容を、`~/.claude.json` の`mcpServers`に反映する。
 
 ---
 
