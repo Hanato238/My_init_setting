@@ -1,0 +1,16 @@
+{
+  "alias": {
+    "chrome": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "vpn": "C:\\Program Files (x86)\\ExpressVPN\\expressvpn-ui\\ExpressVPN.exe",
+    "git-bash": "C:\\Program Files\\Git\\git-bash.exe",
+    "vim": "C:\\Program Files\\Vim\\vim92\\vim.exe",
+    "powertoys": "C:\\Program Files\\PowerToys\\PowerToys.exe"
+  },
+  "url": {
+    "gdrive": "https://drive.google.com/drive/",
+    "gmail": "https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox",
+    "qq": "https://www.e-igakukai.jp/user_service/kaiin_portal/home/home.htm",
+    "oe": "https://www.openevidence.com/"
+  },
+  "snippets": ["session", "vault", "setup"]
+}

@@ -1,0 +1,9 @@
+{
+  "alias": {
+    "vscode": "$env:USERPROFILE\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    "vectra": "C:\\Vectra\\bin\\vectra.exe",
+    "dbManager": "C:\\Program Files\\Canfield Scientific Inc\\DbManager\\bin\\dbmanager.exe"
+  },
+  "url": {},
+  "snippets": ["canfield"]
+}

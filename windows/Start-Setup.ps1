@@ -120,9 +120,25 @@ function Invoke-UpdaterTaskAndWait {
 # Settings subcommands: when any settings switch is specified, run only those scripts
 $settingsSubcommand = $ServerMode -or $Aliases -or $McpServers -or $WindowsSettings -or $Workspace
 if ($settingsSubcommand) {
-    $aliasParams = if ($Clinic) { @{ ProfileType = 'Clinic' } } else { @{} }
+    # Aliases: -Clinic keeps the legacy profile. Otherwise the role / tags the machine stage
+    # last applied (hosts.json); without it Set-Aliases.ps1 falls back to install-profile.txt.
+    $aliasParams = @{ DryRun = $DryRun }
+    if ($Clinic) {
+        $aliasParams.ProfileType = 'Clinic'
+    } else {
+        $machineState = Join-Path $env:ProgramData 'PCManagement\state.json'
+        if (Test-Path $machineState) {
+            try {
+                $state = Get-Content $machineState -Raw | ConvertFrom-Json
+                if ([string]$state.role -in 'private', 'remote', 'lending') {
+                    $aliasParams.Role = [string]$state.role
+                    $aliasParams.Tags = @($state.tags | Where-Object { $_ })
+                }
+            } catch { }
+        }
+    }
     if ($ServerMode)      { Invoke-Script 'Set-ServerMode.ps1'      "$PSScriptRoot\settings\Set-ServerMode.ps1"      @{ DryRun = $DryRun } }
-    if ($Aliases)         { Invoke-Script 'Set-Aliases.ps1'         "$PSScriptRoot\settings\Set-Aliases.ps1"         $aliasParams -SupportsDryRun $false }
+    if ($Aliases)         { Invoke-Script 'Set-Aliases.ps1'         "$PSScriptRoot\settings\Set-Aliases.ps1"         $aliasParams }
     if ($McpServers)      { Invoke-Script 'Set-McpServers.ps1'      "$PSScriptRoot\settings\Set-McpServers.ps1"      @{ DryRun = $DryRun } }
     if ($WindowsSettings) { Invoke-Script 'Set-WindowsSettings.ps1' "$PSScriptRoot\settings\Set-WindowsSettings.ps1" @{ DryRun = $DryRun } }
     if ($Workspace)       { Invoke-Script 'Set-Workspace.ps1'       "$PSScriptRoot\settings\Set-Workspace.ps1"       @{} -SupportsDryRun $false }
