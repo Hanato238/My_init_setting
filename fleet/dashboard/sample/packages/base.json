@@ -1,1 +1,26 @@
-{ "winget": ["Tailscale.Tailscale", "Google.Chrome", "Git.Git", "Microsoft.WindowsTerminal"], "choco": ["chocolatey"] }
+{
+  "winget": [
+    "Chocolatey.Chocolatey",
+    "Google.Chrome",
+    "Google.GoogleDrive",
+    "Tailscale.Tailscale",
+    "Git.Git",
+    "Microsoft.WindowsTerminal"
+  ],
+  "choco": [
+    "vscode",
+    "materialicon-vscode",
+    "python311",
+    "python313",
+    "gsudo",
+    "vim",
+    "nvm",
+    "uv",
+    "curl",
+    "tree"
+  ],
+  "local": [],
+  "npm": [],
+  "uv": [],
+  "cargo": []
+}

@@ -12,23 +12,16 @@
     "Rustlang.Rustup",
     "Microsoft.WindowsSDK",
     "Amazon.AWSCLI",
-    "Bitwarden.Bitwarden",
     "Bitwarden.CLI",
-    "Telegram.TelegramDesktop",
-    "DEVCOM.JetBrainsMonoNerdFont",
-    "JGraph.Draw"
+    "Microsoft.PowerToys",
+    "Microsoft.Sysinternals.BGInfo"
   ],
   "choco": [
-    "bitwarden-chrome",
-    "spacedesk-server",
     "python39",
     "python310",
     "python312",
     "jq",
-    "ngrok",
-    "wireshark",
-    "procmon",
-    "pdf24"
+    "ngrok"
   ],
   "local": [],
   "npm": [

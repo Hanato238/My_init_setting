@@ -1,1 +1,47 @@
-{ "winget": ["Microsoft.VisualStudioCode", "Python.Python.3.12"], "choco": ["gh", "vim"], "local": ["bws", "orca"] }
+{
+  "winget": [
+    "Google.CloudSDK",
+    "MSYS2.MSYS2",
+    "GitHub.cli",
+    "Microsoft.WSL.PreRelease",
+    "Canonical.Ubuntu.2404",
+    "Docker.DockerDesktop",
+    "Docker.DockerCLI",
+    "Docker.sbx",
+    "Google.AntigravityCLI",
+    "Rustlang.Rustup",
+    "Microsoft.WindowsSDK",
+    "Amazon.AWSCLI",
+    "Bitwarden.Bitwarden",
+    "Bitwarden.CLI",
+    "Telegram.TelegramDesktop",
+    "DEVCOM.JetBrainsMonoNerdFont",
+    "JGraph.Draw",
+    "Microsoft.PowerToys",
+    "Microsoft.Sysinternals.BGInfo"
+  ],
+  "choco": [
+    "bitwarden-chrome",
+    "spacedesk-server",
+    "python39",
+    "python310",
+    "python312",
+    "jq",
+    "ngrok",
+    "wireshark",
+    "procmon",
+    "pdf24"
+  ],
+  "local": [],
+  "npm": [
+    "@anthropic-ai/claude-code",
+    "@anthropic-ai/sdk",
+    "@google/clasp",
+    "@googleworkspace/cli",
+    "@line/liff"
+  ],
+  "uv": [
+    "notebooklm-mcp-cli"
+  ],
+  "cargo": []
+}

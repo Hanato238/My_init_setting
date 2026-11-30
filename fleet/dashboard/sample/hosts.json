@@ -2,6 +2,7 @@
   "PRV-01":  { "role": "private", "ring": "main",    "tags": [] },
   "PRV-02":  { "role": "private", "ring": "release", "tags": [] },
   "RMT-01":  { "role": "remote",  "ring": "release", "tags": [] },
+  "WSB3-REMOTE": { "role": "remote", "ring": "main", "tags": [] },
   "LEND-01": { "role": "lending", "ring": "release", "tags": ["bartender"] },
   "LEND-02": { "role": "lending", "ring": "release", "tags": [] },
   "LEND-03": { "role": "lending", "ring": "release", "tags": [] }
