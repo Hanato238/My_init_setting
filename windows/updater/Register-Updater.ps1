@@ -11,7 +11,8 @@
 .PARAMETER Unregister
     2つのタスクを削除する。C:\ProgramData\PCManagement\（状態・ログ・outbox）は残す
 .PARAMETER RunNow
-    登録後すぐにマシン段のタスクを1回起動する
+    登録後すぐに、マシン段のタスクを SHA に関係なく1回動かして終わるまで待ち、続けてユーザー段をこの人の権限で流す。
+    新しい PC の初回セットアップはこれ1本で行う（Start-Setup.ps1 -Update も中でこれを呼ぶ）
 .PARAMETER DryRun
     何も変更せず、行う内容を表示する
 .NOTES
@@ -106,8 +107,43 @@ Invoke-Step "Register task $taskPath$userTask (any user, at logon)" {
         -Description 'My_init_setting auto-update script (user stage). No AI involved.' | Out-Null
 }
 
-if ($RunNow) {
-    Invoke-Step "Start task $taskPath$machineTask" { Start-ScheduledTask -TaskPath $taskPath -TaskName $machineTask }
+Write-Host "Registered. Logs: $dataRoot\logs\update-YYYYMMDD.log (machine), %LOCALAPPDATA%\PCManagement\logs\ (user)" -ForegroundColor Green
+
+if (-not $RunNow) { return }
+
+# 4. Run both stages now (initial setup of a new PC, or Start-Setup.ps1 -Update).
+#    The machine stage runs as the task (SYSTEM), exactly as on schedule. A task takes no
+#    per-run arguments, so force-next-run (in the admin-only data folder) makes it apply
+#    even when the ring has not moved. Then the user stage runs here, as this user.
+$logFile = Join-Path $dataRoot ("logs\update-{0}.log" -f (Get-Date -Format 'yyyyMMdd'))
+Invoke-Step "Run task $taskPath$machineTask now and wait for it" {
+    Set-Content -Path (Join-Path $dataRoot 'force-next-run') -Value (Get-Date -Format o)
+    Start-ScheduledTask -TaskPath $taskPath -TaskName $machineTask
+    Write-Host "Started. The first run installs every app and can take an hour. Follow it with:" -ForegroundColor Cyan
+    Write-Host "  Get-Content `"$logFile`" -Tail 20 -Wait" -ForegroundColor DarkGray
+    Start-Sleep -Seconds 5
+    while ((Get-ScheduledTask -TaskPath $taskPath -TaskName $machineTask).State -in 'Running', 'Queued') {
+        Start-Sleep -Seconds 10
+    }
+    if (Test-Path $logFile) { Get-Content $logFile -Tail 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray } }
+    $info = Get-ScheduledTaskInfo -TaskPath $taskPath -TaskName $machineTask
+    if ($info.LastTaskResult -ne 0) { throw "MachineUpdate task exited with $($info.LastTaskResult); see $logFile" }
 }
 
-Write-Host "Done. Logs: $dataRoot\logs\update-YYYYMMDD.log (machine), %LOCALAPPDATA%\PCManagement\logs\ (user)" -ForegroundColor Green
+# lending has no user stage; Invoke-UserUpdate.ps1 also checks the role and does nothing.
+$role = ''
+$statePath = Join-Path $dataRoot 'state.json'
+if (Test-Path $statePath) {
+    try { $role = [string](Get-Content $statePath -Raw | ConvertFrom-Json).role } catch { }
+}
+if ($role -eq 'lending') {
+    Write-Host 'Role is lending: no user stage.' -ForegroundColor DarkGray
+} else {
+    Invoke-Step "Run the user stage now as $env:USERNAME" {
+        & (Join-Path $binDir 'Invoke-UserUpdate.ps1') -Force
+        $userLog = Join-Path $env:LOCALAPPDATA ("PCManagement\logs\user-update-{0}.log" -f (Get-Date -Format 'yyyyMMdd'))
+        if (Test-Path $userLog) { Get-Content $userLog -Tail 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray } }
+    }
+}
+
+Write-Host 'Done.' -ForegroundColor Green

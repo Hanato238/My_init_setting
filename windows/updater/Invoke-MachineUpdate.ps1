@@ -8,7 +8,8 @@
     3. SHA が変わった・台帳の内容が変わった・前回の全適用から24時間以上経った、のいずれかなら
        archive/<sha>.zip を repo\<sha>\ に展開して適用する
          - Install-Apps.ps1 -Scope Machine（winget / choco / local）
-         - remote なら Set-ServerMode.ps1
+         - Set-WindowsSettings.ps1 -Part Machine（Windows の機能の有効化）
+         - remote なら Set-ServerMode.ps1（sshd が無ければ入れる）
     4. レポート JSON を作り、送信先が未設定か送れなければ outbox\ に溜める（送信はフェーズ3）
     PowerShell・Windows 標準機能・winget / choco だけで動く。LLM（AI）は使わない。
 .PARAMETER DryRun
@@ -259,6 +260,10 @@ try {
                 $installApps = Join-Path $repoDir 'windows\installer\Install-Apps.ps1'
                 $installArgs = @{ Role = $entry.Role; Tags = @($entry.Tags); Scope = 'Machine'; Update = $true; IncludeLocalApps = $true; DryRun = [bool]$DryRun }
                 Invoke-ScriptStep 'install-apps' $installApps $installArgs
+
+                # Windows optional features only; the desktop / Docker part is per user (user stage).
+                $windowsSettings = Join-Path $repoDir 'windows\settings\Set-WindowsSettings.ps1'
+                Invoke-ScriptStep 'windows-features' $windowsSettings @{ Part = 'Machine'; DryRun = [bool]$DryRun }
 
                 if ($entry.Role -eq 'remote') {
                     $serverMode = Join-Path $repoDir 'windows\settings\Set-ServerMode.ps1'

@@ -8,7 +8,7 @@
 |---------|------|
 | `Invoke-MachineUpdate.ps1` | マシン段。SYSTEM で起動の5分後と6時間ごと。全ロール |
 | `Invoke-UserUpdate.ps1` | ユーザー段。ログオン時に本人の権限で。private / remote のみ（lending では何もしない） |
-| `Register-Updater.ps1` | 2つのタスクの登録（冪等）と `-Unregister` |
+| `Register-Updater.ps1` | 2つのタスクの登録（冪等）と `-Unregister`。`-RunNow` で両方の段を今すぐ流す（新しい PC の初回セットアップの入口） |
 | `UpdaterCore.psm1` | 判断ロジック（適用要否・未登録判定・レポート・outbox・ログ・ロック）。Windows に依存しない |
 | `tests/` | `UpdaterCore.psm1` の Pester テスト |
 
@@ -24,13 +24,51 @@
    - 前回の全適用から24時間以上経った（ドリフト補正）
 4. 適用: `archive/<sha>.zip` を `repo\<sha>\` に展開し、そこから
    - `Install-Apps.ps1 -Role <role> -Tags <tags> -Scope Machine -Update -IncludeLocalApps`（winget / choco / local）
-   - remote なら `Set-ServerMode.ps1 -Mode On`
+   - `Set-WindowsSettings.ps1 -Part Machine`（Windows の機能の有効化）
+   - remote なら `Set-ServerMode.ps1 -Mode On`（sshd が無ければ Windows の追加機能として入れる）
 5. レポート（`fleet/dashboard/sample/reports.json` の1件と同じ形）を作る。送信先が未設定か送れなければ `outbox\` に溜める（送信はフェーズ3）
 
 **ユーザー段**（`Invoke-UserUpdate.ps1`）: マシン段が最後に適用したコミットを使い、
-`Install-Apps.ps1 -Scope User -Update`（npm / uv / cargo、PowerShell モジュール）、`Set-Aliases.ps1`、`Set-McpServers.ps1` を流す。
-適用コミットが変わったか前回から24時間以上経ったときだけ動く。`Set-Aliases.ps1` は管理者として動いているときだけ流す
-（標準ユーザーだと UAC を求めてしまうため飛ばす。必要なら `Start-Setup.ps1 -Aliases` を手で）。
+`Install-Apps.ps1 -Scope User -Update`（npm / uv / cargo、PowerShell モジュール。Node 22 が無ければ入れる）、
+`Set-Aliases.ps1`（本人の `$PROFILE` だけを書くので全ユーザーに流す）、`Set-McpServers.ps1` を流す。
+そのユーザーの初回（`user-state.json` が無いとき）だけ、`Set-WindowsSettings.ps1 -Part User`（デスクトップとタスクバーの整理、Docker の WSL 連携）と
+`Set-Workspace.ps1` も流す。タスクバーのピン留めを毎回消さないよう、2回目以降は流さない。
+適用コミットが変わったか前回から24時間以上経ったときだけ動く。失敗した段があれば、次のログオンでもう一度すべて流す。
+
+## 新しい PC の初回セットアップ
+
+Start-Setup.ps1 は使わず、自動更新スクリプトの登録から始める。登録したその場で、日々の更新と同じ経路（マシン段 → ユーザー段）で全部入る。
+
+前提: OOBE で作った管理者ユーザーでサインイン済み。ホスト名が `fleet/hosts.json` に登録され、GitHub の main に push 済み。
+Git でこのリポジトリを clone 済み（無ければ main の zip を展開したものでよい）。
+
+管理者の **Windows PowerShell 5.1** で:
+
+```powershell
+cd <このリポジトリ>
+git pull
+Set-ExecutionPolicy Bypass -Scope Process -Force
+
+# 1. 何も変えずに、role / ring と導入対象を確かめる
+.\windows\updater\Invoke-MachineUpdate.ps1 -DryRun
+
+# 2. 登録 → マシン段（SYSTEM、全アプリを入れるので初回は1時間ほどかかる）→ ユーザー段（この人）
+.\windows\updater\Register-Updater.ps1 -RunNow
+```
+
+待っている間の進み具合は、別の PowerShell で
+`Get-Content "C:\ProgramData\PCManagement\logs\update-$(Get-Date -Format yyyyMMdd).log" -Tail 20 -Wait`。
+
+段に入っていないもの（手で1回だけ）:
+
+| 作業 | コマンド | 段に入れていない理由 |
+|-----|---------|------------------|
+| 再起動 | — | WSL と Windows の機能の有効化に要る。自動では再起動しない |
+| WSL の Ubuntu | `.\windows\installer\Setup-Wsl.ps1`（再起動の後） | Ubuntu の初回起動でユーザー名とパスワードを対話で決めるため |
+| Tailscale | `tailscale up` | ブラウザでのログインが要るため |
+| API キー | `.\windows\Start-Setup.ps1 -SyncSecrets -IncludeLocalApps` | bws のトークンを毎回手で渡す設計のため（FLEET.md） |
+
+2人目以降のユーザーは、初めてサインインしたときにユーザー段のタスクが同じことをする。
 
 ## 置き場所
 
@@ -67,7 +105,7 @@ $env:COMPUTERNAME
 ```powershell
 Set-ExecutionPolicy Bypass -Scope Process -Force
 .\updater\Register-Updater.ps1 -DryRun   # 行う内容の確認
-.\updater\Register-Updater.ps1 -RunNow   # 登録して、マシン段をすぐ1回動かす
+.\updater\Register-Updater.ps1 -RunNow   # 登録して、マシン段を1回動かして待ち、続けてユーザー段を流す
 Get-ScheduledTask -TaskPath '\PCManagement\' | Format-Table TaskName, State
 (Get-ScheduledTask -TaskPath '\PCManagement\' -TaskName MachineUpdate).Principal   # UserId が SYSTEM
 ```
@@ -98,8 +136,8 @@ Get-ChildItem C:\ProgramData\PCManagement\outbox | Sort-Object LastWriteTime | S
 3. ログが `Decision: apply=True (sha-changed)` になり、`state.json` の `appliedSha` が push したコミットの SHA に変わる
 4. `C:\ProgramData\PCManagement\repo\` に新旧2つのコミットだけが残っている
 
-`Start-Setup.ps1 -Update` でも同じことができる。登録済みなら、マシン段のタスクを SHA に関係なく今すぐ動かし
-（`force-next-run` を置く）、終わるのを待ってユーザー段を本人の権限で流す。
+`Register-Updater.ps1 -RunNow`（または `Start-Setup.ps1 -Update`。登録済みなら中でこれを呼ぶ）でも同じことができる。
+マシン段のタスクを SHA に関係なく今すぐ動かし（`force-next-run` を置く）、終わるのを待ってユーザー段を本人の権限で流す。
 
 ### 5. ユーザー段
 
@@ -109,7 +147,7 @@ Get-ChildItem C:\ProgramData\PCManagement\outbox | Sort-Object LastWriteTime | S
 Get-Content "$env:LOCALAPPDATA\PCManagement\logs\user-update-$(Get-Date -Format yyyyMMdd).log" -Tail 40
 ```
 
-npm / uv の更新と MCP 設定が流れていること（管理者ユーザーなら Set-Aliases も）。
+npm / uv の更新、Set-Aliases、MCP 設定が流れていること（そのユーザーの初回なら windows-settings と workspace も）。
 
 ### 6. 解除
 

@@ -7,7 +7,9 @@
       - Install-Apps.ps1 -Scope User（npm / uv / cargo、PowerShell モジュール）
       - Set-Aliases.ps1（fleet/aliases の base ＋ ロール ＋ tags で本人の $PROFILE を書き直す。管理者権限は要らない）
       - Set-McpServers.ps1
+      - 初回（user-state.json が無いとき）だけ Set-WindowsSettings.ps1 -Part User（デスクトップ・タスクバー・Docker）と Set-Workspace.ps1
     マシン段と同じく、適用コミットが変わったか前回から24時間以上経ったときだけ流す。
+    失敗した段があったときは、次のログオンでもう一度すべて流す。
     PowerShell と npm / uv / cargo だけで動く。LLM（AI）は使わない。
 .PARAMETER DryRun
     何も変更しない。このスクリプトがあるリポジトリのコピーで各スクリプトを -DryRun 実行する
@@ -86,7 +88,10 @@ try {
         return
     }
 
-    $decision = Test-ApplyNeeded -State (Read-UpdaterState $userStatePath) -RemoteSha $machine.appliedSha -Now $now -Entry $entry -Force:$Force
+    $userState = Read-UpdaterState $userStatePath
+    # No user-state.json yet = this user's first run on this PC (initial setup).
+    $firstRun  = $null -eq $userState
+    $decision = Test-ApplyNeeded -State $userState -RemoteSha $machine.appliedSha -Now $now -Entry $entry -Force:$Force
     Write-Log "Applied commit $($machine.appliedSha), role=$($entry.Role); decision: apply=$($decision.Apply) ($($decision.Reason))"
     if (-not $decision.Apply) { return }
 
@@ -112,9 +117,20 @@ try {
     $mcp = Join-Path $repoDir 'windows\settings\Set-McpServers.ps1'
     Invoke-ScriptStep 'mcp-servers' $mcp @{ DryRun = [bool]$DryRun }
 
+    # Initial setup only: clearing the desktop and taskbar pins (and restarting explorer)
+    # on every run would undo what the user pins later, so these run once per user.
+    if ($firstRun) {
+        $windowsSettings = Join-Path $repoDir 'windows\settings\Set-WindowsSettings.ps1'
+        Invoke-ScriptStep 'windows-settings' $windowsSettings @{ Part = 'User'; DryRun = [bool]$DryRun }
+        $workspace = Join-Path $repoDir 'windows\settings\Set-Workspace.ps1'
+        if ($DryRun) { Write-Log "[DRY RUN] Would run $workspace" } else { Invoke-ScriptStep 'workspace' $workspace @{} }
+    }
+
     if (-not $DryRun) {
+        # After a failure, leave appliedSha empty so the next logon runs everything again
+        # (as 'first-run' of Test-ApplyNeeded) instead of waiting 24 hours.
         Save-UpdaterState -Path $userStatePath -State ([ordered]@{
-            appliedSha      = [string]$machine.appliedSha
+            appliedSha      = $(if ($failed -eq 0) { [string]$machine.appliedSha } else { '' })
             lastFullApplyAt = Format-IsoTime $now
             role            = $entry.Role
             ring            = $entry.Ring

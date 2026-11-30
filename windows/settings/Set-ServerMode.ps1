@@ -225,8 +225,14 @@ Write-Host ""
 if ($Mode -eq "On") {
     Write-Host "[6/6] サービス自動起動を設定中..." -ForegroundColor Yellow
 
-    # OpenSSH Server
+    # OpenSSH Server（無ければ Windows の追加機能として入れる。新しい PC を自動更新スクリプトだけで立ち上げるため）
     $sshd = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    if (-not $sshd) {
+        Invoke-Step "sshd: OpenSSH Server をインストール" {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 -ErrorAction Stop | Out-Null
+        }
+        $sshd = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    }
     if ($sshd) {
         Invoke-Step "sshd: 自動起動に設定" { Set-Service -Name sshd -StartupType Automatic }
         Invoke-Step "sshd: 起動" {
@@ -239,8 +245,8 @@ if ($Mode -eq "On") {
                     -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
             }
         }
-    } else {
-        Write-Host "  sshd: 未インストール。以下のコマンドで別途インストールしてください:" -ForegroundColor Red
+    } elseif (-not $DryRun) {
+        Write-Host "  sshd: インストールできませんでした。以下のコマンドで別途インストールしてください:" -ForegroundColor Red
         Write-Host "    Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0" -ForegroundColor DarkGray
     }
 

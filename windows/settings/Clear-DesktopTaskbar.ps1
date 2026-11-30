@@ -2,19 +2,24 @@ param([switch]$DryRun)
 
 Set-ExecutionPolicy Bypass -Scope Process -Force
 
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "Administrative privileges required. Elevating..." -ForegroundColor Yellow
-    $dryRunArg = if ($DryRun) { ' -DryRun' } else { '' }
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"$dryRunArg" -Verb RunAs
-    return
-}
+# No self-elevation: everything here is this user's own desktop, taskbar and HKCU, and an
+# elevated copy may run as another account (a standard user elevating with an admin's
+# credentials) and clear that account's instead. It also runs unattended from the user
+# stage of the auto-update scripts, where a UAC prompt must not appear. Only the public
+# desktop needs an administrator, so it is skipped without one.
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 # === Desktop Environment ===
 Write-Host "[ Desktop Environment ]" -ForegroundColor Cyan
 
 $shortcutFilter = { ($_.Extension -match '^\.(lnk|url)$') -and ($_.Name -notmatch '(?i)Recycle Bin|Trash') }
 
-$desktopPaths = @("C:\Users\Public\Desktop", "$HOME\Desktop")
+$desktopPaths = @("$HOME\Desktop")
+if ($isAdmin) {
+    $desktopPaths = @("C:\Users\Public\Desktop") + $desktopPaths
+} else {
+    Write-Host "Skipping C:\Users\Public\Desktop (needs administrator)" -ForegroundColor DarkGray
+}
 foreach ($path in $desktopPaths) {
     if (-not (Test-Path $path)) { continue }
     if ($DryRun) {
