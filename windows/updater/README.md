@@ -9,8 +9,9 @@
 | `Invoke-MachineUpdate.ps1` | マシン段。SYSTEM で起動の5分後と6時間ごと。全ロール |
 | `Invoke-UserUpdate.ps1` | ユーザー段。ログオン時に本人の権限で。private / remote のみ（lending では何もしない） |
 | `Register-Updater.ps1` | 2つのタスクの登録（冪等）と `-Unregister`。`-RunNow` で両方の段を今すぐ流す（新しい PC の初回セットアップの入口） |
+| `Show-SetupWindow.ps1` | セットアップの画面。リポジトリ直下の `Setup.cmd` から開く。状態の表示と、上の各スクリプトを呼ぶボタンだけ |
 | `UpdaterCore.psm1` | 判断ロジック（適用要否・未登録判定・レポート・outbox・ログ・ロック）。Windows に依存しない |
-| `tests/` | `UpdaterCore.psm1` の Pester テスト |
+| `tests/` | `UpdaterCore.psm1` の Pester テスト（画面の状態表示 `Get-SetupStatus` も含む） |
 
 ## 動き
 
@@ -41,6 +42,30 @@ Start-Setup.ps1 は使わず、自動更新スクリプトの登録から始め�
 
 前提: OOBE で作った管理者ユーザーでサインイン済み。ホスト名が `fleet/hosts.json` に登録され、GitHub の main に push 済み。
 Git でこのリポジトリを clone 済み（無ければ main の zip を展開したものでよい）。
+
+### 画面から（おすすめ）
+
+リポジトリ直下の **`Setup.cmd` をダブルクリック**する。UAC で「はい」を押すと、セットアップの画面（`Show-SetupWindow.ps1`）が開く。
+
+上に状態（台帳のロール・適用済みのコミット・自動更新のタスク）が出るので、上から順にボタンを押す。
+
+| ボタン | 中身 | いつ |
+|-------|-----|-----|
+| 最新にする | `git pull --ff-only`（手元に変更があれば行わない） | 最初に |
+| 1. 確認（何も変えない） | `Invoke-MachineUpdate.ps1 -DryRun` | 次に。結果の行が緑なら進む |
+| 2. セットアップ／今すぐ更新 | `Register-Updater.ps1 -RunNow`（実行中はマシン段のログも流れる） | 初回は1時間ほど。終わったら再起動 |
+| 3. WSL（再起動の後） | `Setup-Wsl.ps1` を別の窓で | 再起動の後。Ubuntu のユーザー名とパスワードはその窓で入力 |
+| 4. Tailscale にログイン | `tailscale up` を別の窓で | ブラウザでログイン |
+| デスクトップ整理・workspace | `Start-Setup.ps1 -WindowsSettings -Workspace` | ユーザー段の初回が流れなかった PC だけ（下記） |
+| ログのフォルダを開く | `C:\ProgramData\PCManagement\logs` | 失敗したとき |
+
+- 台帳に未登録なら、状態の1行目が赤くなり、「2」は押せない。
+- マシン段が動いている間（タスクでも手で始めたものでも）は「マシン段が実行中」と出て、「最新にする」と「2」は押せない。
+- 終わると、終了コードとログの `failures=N` から、緑（完了）か赤（失敗）の一行が出る。赤なら、ログの `FAILED` の行を見る。
+- 画面を閉じても、始めた処理は裏で続く。
+- 「デスクトップ整理・workspace」は、以前に自動更新を動かしたことがあって `%LOCALAPPDATA%\PCManagement\user-state.json` が残っている PC 向け。そういう PC では、ユーザー段の初回だけの処理が流れないため。
+
+### コマンドで
 
 管理者の **Windows PowerShell 5.1** で:
 

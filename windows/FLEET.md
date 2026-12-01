@@ -141,3 +141,14 @@
 - 段に入れず手で1回だけ行うもの: 再起動、`Setup-Wsl.ps1`（Ubuntu の初回起動でユーザー作成を対話で求められる）、`tailscale up`（ブラウザでのログイン）、`-SyncSecrets`（bws のトークンを手で渡す）。
 - Start-Setup.ps1 の初回経路（`-Update` なし）は、台帳に載せない PC 向けに残す。
 - `Clear-DesktopTaskbar.ps1` は自己昇格をやめた（ユーザー段で UAC を出さないため。昇格すると別アカウントの HKCU を書く恐れもある）。管理者でないときは公開デスクトップ（`C:\Users\Public\Desktop`）だけ飛ばす。
+
+## 決定の追記（Setup.cmd とセットアップの画面）
+- 初回セットアップと手動の更新の入口を、リポジトリ直下の `Setup.cmd`（ダブルクリック → UAC）で開く画面（`windows/updater/Show-SetupWindow.ps1`、WinForms）にした。
+  コマンドの打ち間違い（存在しないオプションは無視されて別の動きになる）と、「動いているのか弾かれたのか」が分からない問題を避けるため。
+- 画面は入口と表示だけで、処理は既存のスクリプト（`Register-Updater.ps1 -RunNow`、`Invoke-MachineUpdate.ps1 -DryRun`、`Setup-Wsl.ps1`、`tailscale up` など）を子プロセスで呼ぶ。
+  子の出力は一時ファイルに書かせ、1秒ごとのタイマーで読む（PS 5.1 で別スレッドのイベントを扱わないため）。「2」の実行中は、マシン段のログも同じ欄に流す。
+- 状態の行（台帳・適用済み・タスク・実行中か）は `UpdaterCore.psm1` の `Get-SetupStatus` で組み立て、Pester で確かめる。
+  実行中の判定は、タスクの State に加えて `update.lock` が開けないこと（手で始めたマシン段も拾う）。実行中は「最新にする」と「2」を止める。
+- HTML ファイルは、ブラウザの安全制限で PowerShell を起動できないので採らなかった。HTA（mshta）は古い仕組みで、Defender などに止められることがあるので採らなかった。
+- 画面は GitHub を見ない（開くたびに API を使わないため）。「最新にする」で手元のコピーを更新してから「1. 確認」を押す。
+- フェーズ6のうち、ホスト名の選択と USB からの導入はまだ。`Setup.cmd` はその入口にもなる。

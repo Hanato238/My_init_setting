@@ -304,7 +304,83 @@ function Enter-UpdaterLock([string]$Path) {
 
 function Exit-UpdaterLock($Lock) { if ($Lock) { $Lock.Dispose() } }
 
+# --- Setup window (Show-SetupWindow.ps1) ---
+# Builds the status lines the setup window shows from what the window has read, so the
+# wording and the "may a run start now" decision can be tested without Windows.
+#   $Hosts       parsed fleet/hosts.json of the local copy ($null when it could not be read)
+#   $HostsError  why it could not be read
+#   $State       state.json of the machine stage ($null before the first apply)
+#   $Task        @{ State; LastRunTime; LastTaskResult } of the MachineUpdate task ($null when not registered)
+#   $Locked      update.lock is held, i.e. a machine stage is running (task or by hand)
+#   $LocalHead   commit of the local copy (git rev-parse HEAD), '' when unknown
+# Returns @{ Lines = @(@{ Text; Level = ok|info|warn|error }); Registered; Busy }.
+function Get-SetupStatus {
+    param(
+        [Parameter(Mandatory)][string]$HostName,
+        $Hosts = $null,
+        [string]$HostsError = '',
+        $State = $null,
+        $Task = $null,
+        [bool]$Locked = $false,
+        [string]$LocalHead = ''
+    )
+    $lines = New-Object System.Collections.ArrayList
+    $add = { param($Text, $Level) [void]$lines.Add(@{ Text = $Text; Level = $Level }) }
+    $short = { param($Sha) if ($Sha -and $Sha.Length -ge 7) { $Sha.Substring(0, 7) } else { [string]$Sha } }
+
+    # Ledger
+    $registered = $false
+    if ($null -eq $Hosts) {
+        & $add "ホスト: $HostName — fleet/hosts.json を読めません（$HostsError）" 'error'
+    } else {
+        $entry = $null
+        try { $entry = Get-HostEntry -Hosts $Hosts -HostName $HostName } catch { & $add "ホスト: $HostName — $($_.Exception.Message)" 'error' }
+        if ($entry) {
+            $registered = $true
+            $tags = if (@($entry.Tags).Count) { @($entry.Tags) -join ', ' } else { 'なし' }
+            & $add "ホスト: $HostName　ロール: $($entry.Role)　ring: $($entry.Ring)　tags: $tags" 'ok'
+        } elseif ($lines.Count -eq 0) {
+            & $add "ホスト: $HostName — fleet/hosts.json に未登録です。登録して main に push し、「最新にする」を押してください" 'error'
+        }
+    }
+
+    # Applied commit
+    if ($null -eq $State -or -not $State.appliedSha) {
+        & $add '適用済み: まだありません（初回セットアップ前）' 'warn'
+    } else {
+        $at = ConvertTo-DateTimeOrNull $State.lastFullApplyAt
+        $when = if ($at) { $at.ToString('yyyy-MM-dd HH:mm') } else { '日時不明' }
+        & $add "適用済み: $(& $short ([string]$State.appliedSha))（$when）" 'ok'
+    }
+    if ($LocalHead) { & $add "手元のコピー: $(& $short $LocalHead)" 'info' }
+
+    # Scheduled task
+    $running = $false
+    if ($null -eq $Task) {
+        & $add '自動更新のタスク: 未登録（「2. セットアップ／今すぐ更新」で登録されます）' 'warn'
+    } else {
+        $running = [string]$Task.State -in 'Running', 'Queued'
+        $last = if ($Task.LastRunTime -is [datetime] -and $Task.LastRunTime.Year -gt 2000) { $Task.LastRunTime.ToString('yyyy-MM-dd HH:mm') } else { '' }
+        $code = [int64]$Task.LastTaskResult
+        if ($running) {
+            & $add '自動更新のタスク: 実行中' 'info'
+        } elseif (-not $last -or $code -eq 0x41303) {
+            # 0x41303 = SCHED_S_TASK_HAS_NOT_RUN
+            & $add '自動更新のタスク: 登録済み（まだ一度も動いていません）' 'info'
+        } elseif ($code -eq 0) {
+            & $add "自動更新のタスク: 登録済み　前回 $last 成功" 'ok'
+        } else {
+            & $add ("自動更新のタスク: 登録済み　前回 $last 失敗（終了コード 0x{0:X}）。ログを確認してください" -f $code) 'error'
+        }
+    }
+
+    $busy = $running -or $Locked
+    if ($busy) { & $add 'マシン段が実行中です。終わるまで実行系のボタンは使えません（初回は1時間ほどかかります）' 'warn' }
+
+    return @{ Lines = @($lines); Registered = $registered; Busy = $busy }
+}
+
 Export-ModuleMember -Function Get-FleetUrl, Get-ZipRootName, Test-CommitSha, Get-HostEntry, Get-TailnetName,
     Test-ApplyNeeded, ConvertTo-DateTimeOrNull, Format-IsoTime, Read-UpdaterState, Save-UpdaterState, Write-Utf8File,
     ConvertFrom-WingetExport, ConvertFrom-ChocoList, New-UpdateReport, New-Failure, ConvertTo-ReportJson,
-    Save-ReportToOutbox, Submit-UpdateReport, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock
+    Save-ReportToOutbox, Submit-UpdateReport, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock, Get-SetupStatus
