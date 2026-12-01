@@ -16,7 +16,11 @@ My_init_setting/
 
 ### Windows 11 の初期セットアップ
 
-PowerShell を**管理者として**起動し、以下を実行:
+**台帳（`fleet/hosts.json`）に登録した PC**: このリポジトリを clone して、直下の **`Setup.cmd` をダブルクリック**。
+開いた画面のボタン（最新にする → 1. 確認 → 2. セットアップ → 再起動 → 3. WSL → 4. Tailscale）を順に押す。
+詳しくは [`windows/updater/README.md`](windows/updater/README.md#新しい-pc-の初回セットアップ)。
+
+**台帳に載せない PC**: PowerShell を**管理者として**起動し、以下を実行:
 
 ```powershell
 iex (iwr "https://raw.githubusercontent.com/hanato238/My_init_setting/main/windows/Start-Setup.ps1")
