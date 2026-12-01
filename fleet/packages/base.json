@@ -7,6 +7,9 @@
     "Git.Git",
     "Microsoft.WindowsTerminal"
   ],
+  "wingetUser": [
+    "StablyAI.Orca"
+  ],
   "choco": [
     "vscode",
     "materialicon-vscode",

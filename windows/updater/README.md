@@ -30,7 +30,7 @@
 5. レポート（`fleet/dashboard/sample/reports.json` の1件と同じ形）を作る。送信先が未設定か送れなければ `outbox\` に溜める（送信はフェーズ3）
 
 **ユーザー段**（`Invoke-UserUpdate.ps1`）: マシン段が最後に適用したコミットを使い、
-`Install-Apps.ps1 -Scope User -Update`（npm / uv / cargo、PowerShell モジュール。Node 22 が無ければ入れる）、
+`Install-Apps.ps1 -Scope User -Update`（`wingetUser` の winget アプリを `--scope user` で、npm / uv / cargo、PowerShell モジュール。Node 22 が無ければ入れる）、
 `Set-Aliases.ps1`（本人の `$PROFILE` だけを書くので全ユーザーに流す）、`Set-McpServers.ps1` を流す。
 そのユーザーの初回（`user-state.json` が無いとき）だけ、`Set-WindowsSettings.ps1 -Part User`（デスクトップとタスクバーの整理、Docker の WSL 連携）と
 `Set-Workspace.ps1` も流す。タスクバーのピン留めを毎回消さないよう、2回目以降は流さない。

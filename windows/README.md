@@ -46,11 +46,11 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 
 **仕組み**
 
-- `Install-Apps.ps1` は正常終了時（`-DryRun` 以外）に、その回のパッケージリスト（winget / choco / npm / uv / cargo）を
+- `Install-Apps.ps1` は正常終了時（`-DryRun` 以外）に、その回のパッケージリスト（winget / wingetUser / choco / npm / uv / cargo）を
   `%LOCALAPPDATA%\MyInitSetting\installed-manifest.json` に記録する。
 - 次回 `-Prune` を付けて実行すると、マニフェストに載っていて現在のリストに無いものだけを削除候補にする。
 - **マニフェストに記録されていないパッケージ（手動導入アプリ、Store アプリ、システムコンポーネント等）には一切触れない。**
-- 対象は winget / choco / npm グローバル / uv tools / cargo のみ。PowerShell モジュール・Node.js・`packages/local/`（orca/bartender）は対象外。
+- 対象は winget / wingetUser / choco / npm グローバル / uv tools / cargo のみ。PowerShell モジュール・Node.js・`packages/local/`（bartender）は対象外。
 
 **運用フロー**
 
@@ -143,7 +143,7 @@ choco --version  # 確認
 
 Chocolatey 経由でアプリを一括インストールし、npm でグローバルパッケージを追加する。
 
-`-Only winget,choco,npm,uv,cargo` のいずれかをカンマ区切りで指定すると、そのパッケージマネージャーの
+`-Only winget,wingetUser,choco,npm,uv,cargo` のいずれかをカンマ区切りで指定すると、そのパッケージマネージャーの
 セクションだけを実行する（未指定時は従来どおり全部実行）。`-Prune` と併用した場合、整合対象も
 `-Only` で指定したマネージャーだけに絞られる。PowerShell モジュールのインストールはどのマネージャーにも
 属さない付随処理のため、`-Only` 指定時は実行されない。
@@ -154,15 +154,19 @@ Chocolatey 経由でアプリを一括インストールし、npm でグロー�
 ```
 
 `-Scope Machine|User|All` は自動更新スクリプト用の分割で、既定の `All` は従来どおり全部実行する。
-`Machine` は winget / choco / `packages/local`（SYSTEM で動くマシン段）、`User` は npm / uv / cargo と
+`Machine` は winget / choco / `packages/local`（SYSTEM で動くマシン段）、`User` は wingetUser / npm / uv / cargo と
 PowerShell モジュール（ログオン時のユーザー段）だけを実行する。`-Only` と併用すると両方の条件に合うものだけになる。
 
 **パッケージ一覧（ロール別 JSON）:**
 
 導入対象はリポジトリルートの `fleet/packages/` に JSON で置く。形式は
-`{"winget":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}`（キーは省略可）で、
+`{"winget":[],"wingetUser":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}`（キーは省略可）で、
 `base.json` ＋ `<role>.json` ＋ `tags/<tag>.json` を合成したものが導入対象になる。
 `local` は `installer/packages/local/` の自作パッケージ ID で、`-IncludeLocalApps` 指定時だけ導入する。
+`wingetUser` は本人のプロファイル（`%LOCALAPPDATA%\Programs` など）にしか入らない winget アプリで、
+ユーザー段（`-Scope User`）が `winget install --scope user` で入れる。SYSTEM のマシン段で入れると SYSTEM の
+プロファイルに入ってしまうため分けている。今は `StablyAI.Orca`（Orca）を `base.json` に置いている。
+lending にはユーザー段が無いので入らない。
 
 | 指定 | 合成されるファイル |
 |------|-----------------|
@@ -216,13 +220,12 @@ Chocolatey コミュニティリポジトリに存在しない社内/私物ア�
 | ID | 内容 |
 |----|------|
 | `bws` | Bitwarden Secrets Manager CLI。sdk-sm の GitHub Releases からビルド済みバイナリを取得（cargo/MSVC 不要）。`Initialize-Security.ps1` の実行時依存 |
-| `orca` | AI orchestrator CLI。GitHub Releases から都度ダウンロード |
 | `bartender` | BarTender ラベル発行ソフト（クリニック用）。インストーラーは別途 `CHOCO_LOCAL_ASSETS` 配下に配置が必要 |
 
 **パッケージ整合（`-Prune`）:**
 
 正常終了時に適用済みパッケージリストを `%LOCALAPPDATA%\MyInitSetting\installed-manifest.json` に記録する。
-`-Prune` を付けて実行すると、マニフェストに載っていて現在のリストに無い winget / choco / npm / uv / cargo パッケージを
+`-Prune` を付けて実行すると、マニフェストに載っていて現在のリストに無い winget / wingetUser / choco / npm / uv / cargo パッケージを
 （インストール済みか確認したうえで、既定では個別 `y/N` 確認、`-Force` で一括）アンインストールする。
 マニフェスト非記録のパッケージには触れない。詳細は [パラメーター > パッケージ整合](#パッケージ整合prune) を参照。
 

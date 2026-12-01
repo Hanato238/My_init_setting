@@ -16,6 +16,7 @@
     "Microsoft.PowerToys",
     "Microsoft.Sysinternals.BGInfo"
   ],
+  "wingetUser": [],
   "choco": [
     "python39",
     "python310",

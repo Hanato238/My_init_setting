@@ -336,7 +336,7 @@ footer { color: var(--muted); font-size: 12px; }
         <h3>2 段の自動更新</h3>
         <ul>
           <li><b>マシン段</b>: SYSTEM 権限で動く。winget / choco / 自作パッケージ（local）の導入、remote の ServerMode</li>
-          <li><b>ユーザー段</b>: ログオン時に本人の権限で動く。npm / uv / cargo、PowerShell モジュール、エイリアス、MCP 設定。private / remote のみ</li>
+          <li><b>ユーザー段</b>: ログオン時に本人の権限で動く。wingetUser / npm / uv / cargo、PowerShell モジュール、エイリアス、MCP 設定。private / remote のみ</li>
         </ul>
       </section>
 
@@ -379,7 +379,7 @@ footer { color: var(--muted); font-size: 12px; }
 
         <h3>アプリの追加と削除</h3>
         <p><code>fleet/packages/</code> の JSON を編集して push します。形式は次のとおりです（キーは省略できます）。</p>
-  <pre><code>{"winget":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}</code></pre>
+  <pre><code>{"winget":[],"wingetUser":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}</code></pre>
         <div class="tablebox"><table>
           <tr><th>書く場所</th><th>効く PC</th></tr>
           <tr><td><code>fleet/packages/base.json</code></td><td>全ロール共通</td></tr>
@@ -389,7 +389,7 @@ footer { color: var(--muted); font-size: 12px; }
           <tr><td><code>fleet/packages/tags/&lt;tag&gt;.json</code></td><td>hosts.json でそのタグを付けた PC（今あるのは <code>bartender.json</code> のみ）</td></tr>
         </table></div>
         <ul>
-          <li><code>winget</code> / <code>choco</code> には ID を書く。<code>local</code> は <code>windows/installer/packages/local/</code> の自作パッケージ ID</li>
+          <li><code>winget</code> / <code>choco</code> には ID を書く。<code>wingetUser</code> は本人のプロファイルにしか入らない winget アプリ（Orca など）で、ユーザー段が <code>--scope user</code> で入れる（lending には入らない）。<code>local</code> は <code>windows/installer/packages/local/</code> の自作パッケージ ID</li>
           <li><code>bartender</code> は <code>tags/bartender.json</code> 専用。private に <code>-IncludeLocalApps</code> を付けても入らない。必要な PC には hosts.json で <code>bartender</code> タグを付ける</li>
           <li><b>削除</b>は、一覧から消しただけでは実機から消えない。自動更新スクリプトには今のところ削除が入っていない（フェーズ 4・5）。消したいときは手動で <code>Start-Setup.ps1 -Prune</code>（先に <code>-Prune -DryRun</code> で確認）</li>
           <li><code>-Prune</code> は、前回の記録に載っていて今の一覧に無いものだけが対象。初回は記録だけで削除しない</li>
@@ -477,8 +477,8 @@ footer { color: var(--muted); font-size: 12px; }
           <tr><th>パラメータ</th><th>意味</th></tr>
           <tr><td><code>-Role private|remote|lending</code></td><td>ロール。<code>-Profile</code> より優先</td></tr>
           <tr><td><code>-Tags a,b</code></td><td>足すタグ（<code>fleet/packages/tags/</code> のファイル名）</td></tr>
-          <tr><td><code>-Scope Machine|User|All</code></td><td>Machine は winget / choco / local、User は npm / uv / cargo と PowerShell モジュール。既定は All</td></tr>
-          <tr><td><code>-Only winget,choco,npm,uv,cargo</code></td><td>指定した種類だけ実行</td></tr>
+          <tr><td><code>-Scope Machine|User|All</code></td><td>Machine は winget / choco / local、User は wingetUser / npm / uv / cargo と PowerShell モジュール。既定は All</td></tr>
+          <tr><td><code>-Only winget,wingetUser,choco,npm,uv,cargo</code></td><td>指定した種類だけ実行</td></tr>
           <tr><td><code>-Profile Default|Clinic</code></td><td>互換用。Default は private、Clinic は <code>-Role lending -Tags bartender</code> と同じ</td></tr>
           <tr><td><code>-Update -DryRun -IncludeLocalApps -Prune -Force</code></td><td>それぞれスイッチ</td></tr>
         </table></div>
@@ -513,7 +513,7 @@ footer { color: var(--muted); font-size: 12px; }
         <p>自動再起動はしません。<code>Invoke-MachineUpdate.ps1</code> の他のパラメータ: <code>-Force</code>（SHA や経過時間に関係なく適用）、<code>-HostName</code>、<code>-DataRoot</code>。</p>
 
         <h3>ユーザー段の流れ</h3>
-        <p>マシン段が最後に適用したコミットを使い、<code>Install-Apps.ps1 -Scope User -Update</code>（npm / uv / cargo、PowerShell モジュール）、<code>Set-Aliases.ps1</code>、<code>Set-McpServers.ps1</code> を流します。適用コミットが変わったか、前回から 24 時間以上経ったときだけ動きます。</p>
+        <p>マシン段が最後に適用したコミットを使い、<code>Install-Apps.ps1 -Scope User -Update</code>（wingetUser / npm / uv / cargo、PowerShell モジュール）、<code>Set-Aliases.ps1</code>、<code>Set-McpServers.ps1</code> を流します。適用コミットが変わったか、前回から 24 時間以上経ったときだけ動きます。</p>
         <div class="note"><code>Set-Aliases.ps1</code> は昇格せず、標準ユーザーを含む全ユーザーで流します（書くのは本人の <code>$PROFILE</code> だけ）。中身は <code>fleet/aliases/</code> の base ＋ ロール ＋ タグです。手で流すときは <code>Start-Setup.ps1 -Aliases</code>（マシン段が適用したロールに従う。<code>-Clinic</code> を付けると lending ＋ bartender）。</div>
 
         <h3>ファイルの場所</h3>
@@ -630,7 +630,7 @@ const DEFAULT_CONFIG = {
   staleHours: 24,
   sample: true,
 };
-const MANAGERS = ['winget', 'choco', 'local', 'npm', 'uv', 'cargo'];
+const MANAGERS = ['winget', 'wingetUser', 'choco', 'local', 'npm', 'uv', 'cargo'];
 // local（choco 自作パッケージ）は choco の一覧で照合する
 const INSTALLED_KEY = { local: 'choco' };
 
