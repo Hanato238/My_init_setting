@@ -27,7 +27,7 @@
 - ロールは **private**（私用兼開発）/ **remote**（常時稼働の開発サーバー、ServerMode 適用、開発ツールは private と同じ）/ **lending**（貸出）。既存 Clinic は lending ＋タグ（bartender 等）に統合。
 - 台帳 `fleet/hosts.json`: ホスト名 → `role` / `ring` / `tags`（tags はパッケージ追加用で、Tailscale のタグとは無関係）。未登録ホストは適用せず報告のみ。命名規則 PRV-xx / RMT-xx / LEND-xx。
 - パッケージ一覧は JSON に移行: `fleet/packages/{base,private,remote,lending}.json` ＋ `fleet/packages/tags/<tag>.json`。
-  形式 `{"winget":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}`。あるべき姿 = base + role + tags。Install-Apps.ps1 とダッシュボードが同じ JSON を読む。
+  形式 `{"winget":[],"wingetUser":[],"choco":[],"local":[],"npm":[],"uv":[],"cargo":[]}`。あるべき姿 = base + role + tags。Install-Apps.ps1 とダッシュボードが同じ JSON を読む。
 
 ### 配布と段階展開
 - 構成の正は **公開 GitHub リポジトリ**（My_init_setting）。各PCは GitHub API でブランチの最新 SHA を確認→変化時に zip 取得（両 Tailnet 共通、Tailnet を経由しない）。Git の手動導入は不要。秘密・IP・個人情報は置かない。
@@ -36,7 +36,7 @@
 ### 自動更新スクリプト（2段）
 - **マシン段**（SYSTEM、全ロール）: 起動5分後＋6時間ごと。SHA 変化時に本適用、無変化ならレポートのみ。1日1回は無条件に本適用してドリフト補正。
   内容: winget/choco マシンスコープ導入・削除、`packages/local` 自作パッケージ、LGPO、マシン設定、WAU 許可リスト生成、レポート送信。
-- **ユーザー段**（ログオン時、本人権限、private / remote のみ）: npm/uv/cargo・エイリアス・MCP。
+- **ユーザー段**（ログオン時、本人権限、private / remote のみ）: wingetUser（本人のプロファイルにしか入らない winget アプリ。Orca など）・npm/uv/cargo・エイリアス・MCP。
 - lending はユーザー段なし。新規ユーザー向け設定はデフォルトユーザーレジストリ（`C:\Users\Default\NTUSER.DAT`）。
 - 自動再起動しない。再起動待ちはレポートしダッシュボードに表示。WU 再起動は LGPO のアクティブ時間で制御。
 - 管理サーバーに届かないとき（lending の回線不調など）は、適用は続けてレポートだけローカルに保留し、次回まとめて送る。
@@ -152,3 +152,9 @@
 - HTML ファイルは、ブラウザの安全制限で PowerShell を起動できないので採らなかった。HTA（mshta）は古い仕組みで、Defender などに止められることがあるので採らなかった。
 - 画面は GitHub を見ない（開くたびに API を使わないため）。「最新にする」で手元のコピーを更新してから「1. 確認」を押す。
 - フェーズ6のうち、ホスト名の選択と USB からの導入はまだ。`Setup.cmd` はその入口にもなる。
+
+## 決定の追記（Orca を全 PC に入れる）
+- Orca（`StablyAI.Orca`）は electron-builder の one-click・ユーザー単位のインストーラーで、`%LOCALAPPDATA%\Programs\orca` に入る。全ユーザー向け（`/allusers`）には入れられない。
+- そのため SYSTEM のマシン段では入れず、パッケージ一覧に `wingetUser` キーを足して、ユーザー段が `winget install --scope user` で入れる。`base.json` に置くので、private / remote のどのユーザーにも入る。
+- lending はユーザー段が無いので入らない（入れるなら、lending にユーザー段を足すか、利用者が自分で入れる）。
+- マシン段のレポート（SYSTEM の winget）には本人のアプリが出ないため、ダッシュボードは `wingetUser` の導入済みを照合しない（npm 等と同じ扱い）。

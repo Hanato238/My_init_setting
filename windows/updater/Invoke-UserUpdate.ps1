@@ -4,13 +4,13 @@
 .DESCRIPTION
     マシン段が最後に適用したコミット（C:\ProgramData\PCManagement\state.json と repo\<sha>\）を使い、
     private / remote のときだけ次を流す。lending では何もしない。
-      - Install-Apps.ps1 -Scope User（npm / uv / cargo、PowerShell モジュール）
+      - Install-Apps.ps1 -Scope User（wingetUser（Orca など本人にだけ入るアプリ）/ npm / uv / cargo、PowerShell モジュール）
       - Set-Aliases.ps1（fleet/aliases の base ＋ ロール ＋ tags で本人の $PROFILE を書き直す。管理者権限は要らない）
       - Set-McpServers.ps1
       - 初回（user-state.json が無いとき）だけ Set-WindowsSettings.ps1 -Part User（デスクトップ・タスクバー・Docker）と Set-Workspace.ps1
     マシン段と同じく、適用コミットが変わったか前回から24時間以上経ったときだけ流す。
     失敗した段があったときは、次のログオンでもう一度すべて流す。
-    PowerShell と npm / uv / cargo だけで動く。LLM（AI）は使わない。
+    PowerShell と winget / npm / uv / cargo だけで動く。LLM（AI）は使わない。
 .PARAMETER DryRun
     何も変更しない。このスクリプトがあるリポジトリのコピーで各スクリプトを -DryRun 実行する
 .PARAMETER Force

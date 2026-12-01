@@ -1,6 +1,6 @@
 ﻿param([switch]$Update, [switch]$DryRun, [string]$Profile = '', [switch]$IncludeLocalApps,
       [switch]$Prune, [switch]$Force,
-      [ValidateSet('winget', 'choco', 'npm', 'uv', 'cargo')][string[]]$Only = @(),
+      [ValidateSet('winget', 'wingetUser', 'choco', 'npm', 'uv', 'cargo')][string[]]$Only = @(),
       [ValidateSet('private', 'remote', 'lending')][string]$Role = '',
       [string[]]$Tags = @(),
       [ValidateSet('Machine', 'User', 'All')][string]$Scope = 'All')
@@ -19,7 +19,7 @@ $manifestFile = "$env:LOCALAPPDATA\MyInitSetting\installed-manifest.json"
 function Get-PrunePlan {
     param([hashtable]$Previous, [hashtable]$Current)
     $plan = @{}
-    foreach ($mgr in 'winget', 'choco', 'npm', 'uv', 'cargo') {
+    foreach ($mgr in 'winget', 'wingetUser', 'choco', 'npm', 'uv', 'cargo') {
         $old = @($Previous[$mgr])
         $new = @($Current[$mgr])
         $plan[$mgr] = @($old | Where-Object { $_ -and ($_ -notin $new) })
@@ -46,6 +46,7 @@ function Save-InstalledManifest {
         profile   = $ProfileName
         updatedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         winget    = @($Lists.winget)
+        wingetUser = @($Lists.wingetUser)
         choco     = @($Lists.choco)
         npm       = @($Lists.npm)
         uv        = @($Lists.uv)
@@ -59,7 +60,7 @@ function Save-InstalledManifest {
 # occurrence wins the order). Every key is optional in each file. The legacy
 # -Profile values map onto roles: Default -> private, Clinic -> lending + bartender.
 $fleetPackagesDir = Join-Path $PSScriptRoot '..\..\fleet\packages'
-$packageKeys      = 'winget', 'choco', 'local', 'npm', 'uv', 'cargo'
+$packageKeys      = 'winget', 'wingetUser', 'choco', 'local', 'npm', 'uv', 'cargo'
 
 # Legacy profile name <-> role/tags. The manifest keeps recording the legacy name
 # when the role/tags match one, so -Prune still lines up with existing manifests.
@@ -107,6 +108,7 @@ $Tags = @($Tags | Where-Object { $_ } | Select-Object -Unique)
 
 $packageLists   = Get-PackageLists $Role $Tags
 $wingetPackages = $packageLists.winget
+$wingetUserPackages = $packageLists.wingetUser
 $chocoPackages  = $packageLists.choco
 $localPackages  = $packageLists.local
 $npmPackages    = $packageLists.npm
@@ -124,6 +126,7 @@ Write-Host "Package set: role=$Role tags=$($Tags -join ',') (profile '$effective
 
 $currentLists = @{
     winget = @($wingetPackages)
+    wingetUser = @($wingetUserPackages)
     choco  = @($chocoPackages)
     npm    = @($npmPackages)
     uv     = @($uvToolPackages)
@@ -133,9 +136,9 @@ $currentLists = @{
 # When -Only is omitted, every manager runs (unchanged default behavior).
 # -Scope splits the run for the auto-update scripts (windows/updater/): Machine is the
 # SYSTEM stage (winget, choco and packages\local), User is the per-user logon stage
-# (npm, uv, cargo and the PowerShell modules). All (default) runs both, as before.
-$allManagers    = 'winget', 'choco', 'npm', 'uv', 'cargo'
-$scopeManagers  = @{ Machine = @('winget', 'choco'); User = @('npm', 'uv', 'cargo'); All = $allManagers }
+# (wingetUser, npm, uv, cargo and the PowerShell modules). All (default) runs both, as before.
+$allManagers    = 'winget', 'wingetUser', 'choco', 'npm', 'uv', 'cargo'
+$scopeManagers  = @{ Machine = @('winget', 'choco'); User = @('wingetUser', 'npm', 'uv', 'cargo'); All = $allManagers }
 $activeManagers = if ($Only.Count -gt 0) { $Only } else { $allManagers }
 $activeManagers = @($activeManagers | Where-Object { $_ -in $scopeManagers[$Scope] })
 
@@ -173,6 +176,41 @@ if ($activeManagers -contains 'winget') {
     Write-Host "$wingetAction via Winget has been finished"
 } else {
     Write-Host "Skipping winget ($(Get-SkipReason 'winget'))." -ForegroundColor DarkGray
+}
+
+# --- winget, per-user installers ---
+# Apps whose installer only installs for the current user (e.g. StablyAI.Orca, an
+# electron-builder one-click installer that goes to %LOCALAPPDATA%\Programs). Run as
+# SYSTEM they would land in the SYSTEM profile, so they belong to the User scope (the
+# logon stage) and are installed with --scope user, without elevation.
+if ($activeManagers -contains 'wingetUser') {
+    if ($wingetUserPackages.Count -gt 0) {
+        $wingetUserAction = if ($Update) { "Upgrading" } else { "Installing" }
+        Write-Host "$wingetUserAction per-user apps via Winget..." -ForegroundColor Cyan
+        foreach ($pkg in $wingetUserPackages) {
+            if ($DryRun) {
+                $dryRunCmd = if ($Update) { "upgrade -e --id $pkg (install with --scope user if missing)" } else { "install -e --id $pkg --scope user" }
+                Write-Host "[DRY RUN] winget $dryRunCmd" -ForegroundColor Yellow
+                continue
+            }
+            winget list -e --id $pkg --accept-source-agreements | Out-Null
+            $isInstalled = $LASTEXITCODE -eq 0
+            if ($isInstalled -and -not $Update) {
+                Write-Host "$pkg is already installed, skipping." -ForegroundColor DarkGray
+                continue
+            }
+            if ($isInstalled) {
+                Write-Host "Upgrading $pkg..." -ForegroundColor Cyan
+                winget upgrade -e --id $pkg --accept-package-agreements --accept-source-agreements
+            } else {
+                Write-Host "Installing $pkg..." -ForegroundColor Cyan
+                winget install -e --id $pkg --scope user --accept-package-agreements --accept-source-agreements
+            }
+        }
+        Write-Host "$wingetUserAction per-user apps via Winget has been finished"
+    }
+} else {
+    Write-Host "Skipping per-user winget apps ($(Get-SkipReason 'wingetUser'))." -ForegroundColor DarkGray
 }
 
 # Refresh PATH and nvm env vars so subsequent commands can find nvm/choco
@@ -385,7 +423,7 @@ function Add-PruneResult([string]$Pkg, [string]$Status, [string]$Message) {
 
 function Test-PackageInstalled([string]$Manager, [string]$Id) {
     switch ($Manager) {
-        'winget' {
+        { $_ -in 'winget', 'wingetUser' } {
             winget list -e --id $Id --accept-source-agreements | Out-Null
             return $LASTEXITCODE -eq 0
         }
@@ -413,6 +451,7 @@ function Test-PackageInstalled([string]$Manager, [string]$Id) {
 function Invoke-PackageUninstall([string]$Manager, [string]$Id) {
     switch ($Manager) {
         'winget' { winget uninstall -e --id $Id --accept-source-agreements }
+        'wingetUser' { winget uninstall -e --id $Id --accept-source-agreements }
         'choco'  { choco uninstall $Id -y }
         'npm'    { npm uninstall -g $Id }
         'uv'     { uv tool uninstall $Id }
@@ -431,6 +470,7 @@ if ($Prune) {
     } else {
         $previousLists = @{
             winget = @($manifest.winget)
+            wingetUser = @($manifest.wingetUser)
             choco  = @($manifest.choco)
             npm    = @($manifest.npm)
             uv     = @($manifest.uv)
@@ -452,7 +492,7 @@ if ($Prune) {
                 }
                 if ($DryRun) {
                     switch ($mgr) {
-                        'winget' { Write-Host "[DRY RUN] winget uninstall -e --id $pkg" -ForegroundColor Yellow }
+                        { $_ -in 'winget', 'wingetUser' } { Write-Host "[DRY RUN] winget uninstall -e --id $pkg" -ForegroundColor Yellow }
                         'choco'  { Write-Host "[DRY RUN] choco uninstall $pkg -y" -ForegroundColor Yellow }
                         'npm'    { Write-Host "[DRY RUN] npm uninstall -g $pkg" -ForegroundColor Yellow }
                         'uv'     { Write-Host "[DRY RUN] uv tool uninstall $pkg" -ForegroundColor Yellow }

@@ -20,6 +20,7 @@
     "Microsoft.PowerToys",
     "Microsoft.Sysinternals.BGInfo"
   ],
+  "wingetUser": [],
   "choco": [
     "bitwarden-chrome",
     "spacedesk-server",
