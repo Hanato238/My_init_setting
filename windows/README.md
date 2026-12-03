@@ -114,9 +114,9 @@ Setup-Windows -Aliases -McpServers -WindowsSettings
 Start-Setup.ps1
 ├── installer/Install-Chocolatey.ps1      # パッケージマネージャー（初回のみ）
 ├── installer/Install-Apps.ps1            # アプリ一括インストール／更新
-├── installer/Install-Office.ps1          # Microsoft Office（-IncludeOffice 指定時のみ）
-├── installer/Initialize-Security.ps1     # Bitwarden → SecretStore（-SyncSecrets 指定時のみ）
-├── installer/Setup-Wsl.ps1              # WSL Ubuntu セットアップ／更新
+├── tools/Install-Office.ps1          # Microsoft Office（-IncludeOffice 指定時のみ）
+├── tools/Initialize-Security.ps1     # Bitwarden → SecretStore（-SyncSecrets 指定時のみ）
+├── tools/Setup-Wsl.ps1              # WSL Ubuntu セットアップ／更新
 ├── settings/Set-Aliases.ps1              # PowerShell プロファイル設定（毎回リセットして書き直し）
 ├── settings/Set-McpServers.ps1           # MCP サーバー登録（冪等）
 ├── settings/Set-WindowsSettings.ps1      # Windows 機能・デスクトップ・Docker Desktop（冪等）
@@ -231,7 +231,7 @@ Chocolatey コミュニティリポジトリに存在しない社内/私物ア�
 
 ---
 
-### `installer/Install-Office.ps1` — Microsoft Office インストール
+### `tools/Install-Office.ps1` — Microsoft Office インストール
 
 `app_data/configuration-Office2021Enterprise.xml` の設定を使い Microsoft Office 2021 Enterprise をインストールする。
 
@@ -247,7 +247,7 @@ WSL2 を有効化し Ubuntu をインストールする。有効化後に再起�
 
 ---
 
-### `installer/Initialize-Security.ps1` — Bitwarden Secrets Manager → SecretStore
+### `tools/Initialize-Security.ps1` — Bitwarden Secrets Manager → SecretStore
 
 Bitwarden Secrets Manager のプロジェクトに登録したシークレットを PowerShell SecretStore（`LocalStore` Vault）に取り込む。
 

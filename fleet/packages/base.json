@@ -4,11 +4,12 @@
     "Google.Chrome",
     "Google.GoogleDrive",
     "Tailscale.Tailscale",
-    "Git.Git",
-    "Microsoft.WindowsTerminal"
+    "Git.Git"
   ],
   "wingetUser": [
-    "StablyAI.Orca"
+    "StablyAI.Orca",
+    "AuthorSoftware.NVMWindows",
+    "Microsoft.WindowsTerminal"
   ],
   "choco": [
     "vscode",
@@ -17,7 +18,6 @@
     "python313",
     "gsudo",
     "vim",
-    "nvm",
     "uv",
     "curl",
     "tree"

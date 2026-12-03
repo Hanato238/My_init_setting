@@ -1,9 +1,9 @@
 # Pester 5 tests for windows/settings/Set-Aliases.ps1 (OS-independent; runs on Linux pwsh too).
-#   Invoke-Pester -Path windows/updater/tests
+#   Invoke-Pester -Path windows/tests
 
 BeforeAll {
-    . "$PSScriptRoot/../../settings/Set-Aliases.ps1"
-    $script:repoAliasDir = "$PSScriptRoot/../../../fleet/aliases"
+    . "$PSScriptRoot/../settings/Set-Aliases.ps1"
+    $script:repoAliasDir = "$PSScriptRoot/../../fleet/aliases"
     function New-AliasFile([string]$Dir, [string]$Name, $Content) {
         $path = Join-Path $Dir $Name
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null

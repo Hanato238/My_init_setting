@@ -3,7 +3,7 @@ set -e
 
 # Bind-mounts a Windows-side directory (passed as $1, already converted to
 # its WSL path form, e.g. /mnt/c/Users/<user>/workspace - see
-# windows/settings/Set-WslWorkspaceMount.ps1, which does that conversion via
+# windows/tools/Set-WslWorkspaceMount.ps1, which does that conversion via
 # `wsl wslpath` before calling this script) onto $HOME/workspace inside WSL.
 # After this, the Windows-side workspace (windows/settings/Set-Workspace.ps1)
 # and the WSL-side ~/workspace (normally set up independently by

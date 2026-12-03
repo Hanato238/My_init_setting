@@ -172,9 +172,9 @@ if ($Clinic) {
         Add-Result 'Setup-Wsl.ps1'           'WARN' 'skipped (not required for lending)'
     } else {
         if ($SyncSecrets) {
-            Invoke-Script 'Initialize-Security.ps1' "$PSScriptRoot\installer\Initialize-Security.ps1" @{ DryRun = $DryRun }
+            Invoke-Script 'Initialize-Security.ps1' "$PSScriptRoot\tools\Initialize-Security.ps1" @{ DryRun = $DryRun }
         }
-        Invoke-Script 'Setup-Wsl.ps1'        "$PSScriptRoot\installer\Setup-Wsl.ps1"           @{ Update = $true; DryRun = $DryRun }
+        Invoke-Script 'Setup-Wsl.ps1'        "$PSScriptRoot\tools\Setup-Wsl.ps1"           @{ Update = $true; DryRun = $DryRun }
     }
     Invoke-Script 'Set-WindowsSettings.ps1' "$PSScriptRoot\settings\Set-WindowsSettings.ps1"  @{ DryRun = $DryRun }
 } elseif ($Update) {
@@ -186,9 +186,9 @@ if ($Clinic) {
         Add-Result 'Setup-Wsl.ps1'           'WARN' 'skipped (not required for Clinic)'
     } else {
         if ($SyncSecrets) {
-            Invoke-Script 'Initialize-Security.ps1' "$PSScriptRoot\installer\Initialize-Security.ps1" @{ DryRun = $DryRun }
+            Invoke-Script 'Initialize-Security.ps1' "$PSScriptRoot\tools\Initialize-Security.ps1" @{ DryRun = $DryRun }
         }
-        Invoke-Script 'Setup-Wsl.ps1'        "$PSScriptRoot\installer\Setup-Wsl.ps1"           @{ Update = $true; DryRun = $DryRun }
+        Invoke-Script 'Setup-Wsl.ps1'        "$PSScriptRoot\tools\Setup-Wsl.ps1"           @{ Update = $true; DryRun = $DryRun }
     }
     $aliasParams = if ($isClinic) { @{ ProfileType = 'Clinic' } } else { @{} }
     Invoke-Script 'Set-Aliases.ps1'         "$PSScriptRoot\settings\Set-Aliases.ps1"          $aliasParams -SupportsDryRun $false
@@ -202,16 +202,16 @@ if ($Clinic) {
     Invoke-Script 'Install-Apps.ps1'        "$PSScriptRoot\installer\Install-Apps.ps1"        @{ DryRun = $DryRun; IncludeLocalApps = $IncludeLocalApps; Prune = $Prune; Force = $Force }
     Save-InstallProfile 'Default'
     if ($IncludeOffice) {
-        Invoke-Script 'Install-Office.ps1'  "$PSScriptRoot\installer\Install-Office.ps1"      @{ DryRun = $DryRun }
+        Invoke-Script 'Install-Office.ps1'  "$PSScriptRoot\tools\Install-Office.ps1"      @{ DryRun = $DryRun }
     } else {
         Add-Result 'Install-Office.ps1' 'WARN' 'skipped (use -IncludeOffice to install)'
     }
     if ($SyncSecrets) {
-        Invoke-Script 'Initialize-Security.ps1' "$PSScriptRoot\installer\Initialize-Security.ps1" @{ DryRun = $DryRun }
+        Invoke-Script 'Initialize-Security.ps1' "$PSScriptRoot\tools\Initialize-Security.ps1" @{ DryRun = $DryRun }
     } else {
         Add-Result 'Initialize-Security.ps1' 'WARN' 'skipped (use -SyncSecrets to sync Bitwarden)'
     }
-    Invoke-Script 'Setup-Wsl.ps1'           "$PSScriptRoot\installer\Setup-Wsl.ps1"           @{ DryRun = $DryRun }
+    Invoke-Script 'Setup-Wsl.ps1'           "$PSScriptRoot\tools\Setup-Wsl.ps1"           @{ DryRun = $DryRun }
     Invoke-Script 'Set-Aliases.ps1'         "$PSScriptRoot\settings\Set-Aliases.ps1"          @{} -SupportsDryRun $false
     Invoke-Script 'Set-McpServers.ps1'      "$PSScriptRoot\settings\Set-McpServers.ps1"       @{ DryRun = $DryRun }
     Invoke-Script 'Set-WindowsSettings.ps1' "$PSScriptRoot\settings\Set-WindowsSettings.ps1"  @{ DryRun = $DryRun }

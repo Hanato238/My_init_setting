@@ -196,6 +196,41 @@ footer { color: var(--muted); font-size: 12px; }
 .usage tr:last-child td { border-bottom: 0; }
 .usage th { font-size: 12.5px; letter-spacing: 0; white-space: normal; background: var(--bg); }
 .usage td code { white-space: normal; }
+/* Setup.cmd の構造タブ（.arch の中だけに効く） */
+.arch { display: grid; gap: 20px; }
+.arch-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; display: grid; gap: 12px; min-width: 0; }
+.arch-card h2 { font-size: 16px; margin: 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.arch-card p { margin: 0; color: var(--muted); }
+.arch-svgwrap { overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+.arch-svgwrap svg { display: block; width: 100%; min-width: 780px; height: auto; font-family: var(--font-body); }
+.arch-sim { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 880px) { .arch-sim { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; } }
+.win-mock { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; display: grid; }
+.win-bar { background: var(--fg); color: var(--bg); font-size: 12px; font-weight: 700; padding: 6px 12px; display: flex; justify-content: space-between; }
+.win-status { background: var(--surface); border-bottom: 1px solid var(--line); padding: 8px 12px; font-size: 12px; display: grid; gap: 2px; }
+.win-btns { padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.win-btn {
+  font: inherit; font-size: 12.5px; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 5px; padding: 5px 10px; cursor: pointer;
+}
+.win-btn:hover { border-color: var(--accent); }
+.win-btn[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 500; }
+.win-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.win-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); font-size: 12px; }
+.win-pane { background: var(--surface); padding: 8px 10px; display: grid; gap: 4px; align-content: start; }
+.win-pane b { font-size: 11.5px; color: var(--muted); }
+.arch-detail { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.arch-detail h3 { margin: 0; font-size: 15.5px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.arch-detail dl { margin: 0; display: grid; grid-template-columns: 6.5em 1fr; gap: 6px 10px; font-size: 13.5px; }
+.arch-detail dt { color: var(--muted); font-size: 12.5px; }
+.arch-detail dd { margin: 0; overflow-wrap: anywhere; }
+.arch-detail ul { margin: 0; padding-left: 1.3em; display: grid; gap: 3px; }
+.arch-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.arch-box { background: var(--bg); border: 1px solid var(--line); border-top: 3px solid var(--tone, var(--accent)); border-radius: 6px; padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+.arch-box h3 { margin: 0; font-size: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.arch-box ul { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; font-size: 13px; }
+.arch code { font-family: var(--font-mono); font-size: 12.5px; background: var(--code-bg); border-radius: 4px; padding: 1px 5px; }
+.arch table { min-width: 680px; font-size: 13.5px; }
 </style>
 
 <div class="wrap">
@@ -214,6 +249,7 @@ footer { color: var(--muted); font-size: 12px; }
     <button type="button" class="tab" role="tab" id="tab-apps" data-tab="apps" aria-controls="panel-apps" aria-selected="false">インストールするアプリ</button>
     <button type="button" class="tab" role="tab" id="tab-perms" data-tab="perms" aria-controls="panel-perms" aria-selected="false">権限とポリシー</button>
     <button type="button" class="tab" role="tab" id="tab-usage" data-tab="usage" aria-controls="panel-usage" aria-selected="false">使い方</button>
+    <button type="button" class="tab" role="tab" id="tab-setup" data-tab="setup" aria-controls="panel-setup" aria-selected="false">Setup.cmd の構造</button>
   </nav>
 
   <section class="tabpanel" id="panel-hosts" role="tabpanel" aria-labelledby="tab-hosts">
@@ -352,26 +388,24 @@ footer { color: var(--muted); font-size: 12px; }
   }</code></pre>
         <p>ホスト名の付け方は PRV-xx（private）/ RMT-xx（remote）/ LEND-xx（lending）が決まりです。<code>tags</code> はパッケージを足すためのもので、Tailscale のタグとは関係ありません。</p>
 
-        <h3>手順 2: <code>Start-Setup.ps1</code> で初回セットアップ</h3>
-  <pre><code># ローカルのコピーから
-  Set-ExecutionPolicy Bypass -Scope Process -Force
-  .\Start-Setup.ps1
+        <h3>手順 2: <code>Setup.cmd</code> で初回セットアップ・自動更新の登録</h3>
+        <p>リポジトリ直下の <code>Setup.cmd</code> をダブルクリック（UAC で「はい」）するとセットアップ画面（<code>Show-SetupWindow.ps1</code>）が開きます。「セットアップ・ログ」タブの左欄に対象アプリごとの導入状況（<code>済</code> / <code>未</code>・バージョン）、右欄に実行ログ、「ボタンの説明・手順」タブに全ボタンの解説が表示されます。</p>
+        <ol>
+          <li><b>最新にする</b>（<code>git pull --ff-only</code>）</li>
+          <li><b>1. 確認（何も変えない）</b>（<code>Invoke-MachineUpdate.ps1 -DryRun</code>）</li>
+          <li><b>2. セットアップ／今すぐ更新</b>（<code>Register-Updater.ps1 -RunNow</code>。マシン段 → ユーザー段を一括実行し、完了後に左欄のアプリ導入状況を自動更新）</li>
+          <li>再起動後、必要に応じて <b>3. WSL</b>・<b>bws 秘密情報同期</b>（remote 向け）・<b>4. Tailscale にログイン</b>（private はブラウザログイン、remote / lending は <code>TAILSCALE_AUTHKEY_REMOTE</code> / <code>TAILSCALE_AUTHKEY_LENDING</code> による <code>--unattended</code> 無人参加）を実行</li>
+        </ol>
 
-  # 実行内容だけ確認する
-  .\Start-Setup.ps1 -DryRun</code></pre>
-        <p>新規 PC ではリモートから直接実行する書き方もあります（<code>windows/README.md</code> に記載）。</p>
-  <pre><code>iex (iwr "https://raw.githubusercontent.com/hanato238/My_init_setting/main/windows/Start-Setup.ps1")</code></pre>
-        <p>その他のスイッチ: <code>-IncludeOffice</code>、<code>-IncludeLocalApps</code>、<code>-Clinic</code>（貸出用の互換指定）、<code>-SyncSecrets</code>、<code>-Prune</code>、<code>-Force</code>。</p>
-
-        <h3>手順 3: <code>Register-Updater.ps1</code> で自動更新を登録</h3>
+        <h3>コマンドで行う場合（<code>Register-Updater.ps1</code>）</h3>
   <pre><code>cd &lt;このリポジトリ&gt;\windows
   Set-ExecutionPolicy Bypass -Scope Process -Force
   .\updater\Register-Updater.ps1 -DryRun   # 行う内容の確認
-  .\updater\Register-Updater.ps1 -RunNow   # 登録して、マシン段をすぐ1回動かす
+  .\updater\Register-Updater.ps1 -RunNow   # 登録して、マシン段→ユーザー段をすぐ1回動かす
   Get-ScheduledTask -TaskPath '\PCManagement\' | Format-Table TaskName, State</code></pre>
-        <p>登録は何度実行しても同じ結果になります。Windows PowerShell 5.1（<code>powershell.exe</code>）の管理者で実行します。</p>
+        <p>登録は何度実行しても同じ結果になります。Windows PowerShell 5.1（<code>powershell.exe</code>）の管理者で実行します。台帳に載せない PC 向けの <code>Start-Setup.ps1</code> も互換用として残っています。</p>
 
-        <div class="todo"><span class="pill t-bad">未実装</span> USB の <code>Setup.cmd</code> による全自動導入（ホスト名の選択・Tailscale 参加・初回適用まで自動）は <b>フェーズ 6</b> で、まだありません。今は上の 3 手順を手でやります。</div>
+        <div class="todo"><span class="pill t-bad">未実装</span> USB からの全自動導入（ホスト名の選択・Tailscale の無人参加まで自動）は <b>フェーズ 6</b> で、まだありません。セットアップ画面（<code>Setup.cmd</code>）の入口までは実装済みです。</div>
       </section>
 
       <section id="u-daily">
@@ -384,12 +418,12 @@ footer { color: var(--muted); font-size: 12px; }
           <tr><th>書く場所</th><th>効く PC</th></tr>
           <tr><td><code>fleet/packages/base.json</code></td><td>全ロール共通</td></tr>
           <tr><td><code>fleet/packages/private.json</code></td><td>private</td></tr>
-          <tr><td><code>fleet/packages/remote.json</code></td><td>remote（今は private.json と同じ内容を重複して持つ）</td></tr>
+          <tr><td><code>fleet/packages/remote.json</code></td><td>remote（開発ツール中心。private 専用アプリは含めない）</td></tr>
           <tr><td><code>fleet/packages/lending.json</code></td><td>lending（今は空）</td></tr>
           <tr><td><code>fleet/packages/tags/&lt;tag&gt;.json</code></td><td>hosts.json でそのタグを付けた PC（今あるのは <code>bartender.json</code> のみ）</td></tr>
         </table></div>
         <ul>
-          <li><code>winget</code> / <code>choco</code> には ID を書く。<code>wingetUser</code> は本人のプロファイルにしか入らない winget アプリ（Orca など）で、ユーザー段が <code>--scope user</code> で入れる（lending には入らない）。<code>local</code> は <code>windows/installer/packages/local/</code> の自作パッケージ ID</li>
+          <li><code>winget</code> / <code>choco</code> には ID を書く。<code>wingetUser</code> は本人のプロファイルやユーザーセッションで入れる winget アプリ（Orca・NVM for Windows・Claude Code・Beeper・MSIX / portable アプリなど）で、ユーザー段が <code>--scope user</code>（非対応マニフェストはスコープ指定なしへフォールバック）で入れる（lending には入らない）。<code>local</code> は <code>windows/installer/packages/local/</code> の自作パッケージ ID</li>
           <li><code>bartender</code> は <code>tags/bartender.json</code> 専用。private に <code>-IncludeLocalApps</code> を付けても入らない。必要な PC には hosts.json で <code>bartender</code> タグを付ける</li>
           <li><b>削除</b>は、一覧から消しただけでは実機から消えない。自動更新スクリプトには今のところ削除が入っていない（フェーズ 4・5）。消したいときは手動で <code>Start-Setup.ps1 -Prune</code>（先に <code>-Prune -DryRun</code> で確認）</li>
           <li><code>-Prune</code> は、前回の記録に載っていて今の一覧に無いものだけが対象。初回は記録だけで削除しない</li>
@@ -453,6 +487,7 @@ footer { color: var(--muted); font-size: 12px; }
         <div class="note">アプリのダウングレードは自動では起きません。削除は <code>-Prune</code> で行います。<code>fleet/hosts.json</code> は ring に関係なく main から読むので、台帳の変更は昇格を待たずにすぐ全 PC に効きます。</div>
 
         <h3>今すぐ反映する</h3>
+        <p><code>Setup.cmd</code> を開いて「2. セットアップ／今すぐ更新」を押すか、以下のコマンドを実行します。</p>
   <pre><code># 登録済みなら、マシン段を今すぐ動かし、終わるのを待ってユーザー段も流す
   Start-Setup.ps1 -Update
 
@@ -513,7 +548,7 @@ footer { color: var(--muted); font-size: 12px; }
         <p>自動再起動はしません。<code>Invoke-MachineUpdate.ps1</code> の他のパラメータ: <code>-Force</code>（SHA や経過時間に関係なく適用）、<code>-HostName</code>、<code>-DataRoot</code>。</p>
 
         <h3>ユーザー段の流れ</h3>
-        <p>マシン段が最後に適用したコミットを使い、<code>Install-Apps.ps1 -Scope User -Update</code>（wingetUser / npm / uv / cargo、PowerShell モジュール）、<code>Set-Aliases.ps1</code>、<code>Set-McpServers.ps1</code> を流します。適用コミットが変わったか、前回から 24 時間以上経ったときだけ動きます。</p>
+        <p>マシン段が最後に適用したコミットを使い、<code>Install-Apps.ps1 -Scope User -Update</code>（<code>wingetUser</code>〔NVM for Windows・Claude Code・Orca・Beeper 等〕・Node.js 22 via nvm・<code>npm</code>・<code>uv</code>・<code>cargo</code>・PowerShell モジュール〔NuGet 自動導入込み〕）、<code>Set-Aliases.ps1</code>、<code>Set-McpServers.ps1</code> を流します。適用コミットが変わったか、前回から 24 時間以上経ったときだけ動きます。</p>
         <div class="note"><code>Set-Aliases.ps1</code> は昇格せず、標準ユーザーを含む全ユーザーで流します（書くのは本人の <code>$PROFILE</code> だけ）。中身は <code>fleet/aliases/</code> の base ＋ ロール ＋ タグです。手で流すときは <code>Start-Setup.ps1 -Aliases</code>（マシン段が適用したロールに従う。<code>-Clinic</code> を付けると lending ＋ bartender）。</div>
 
         <h3>ファイルの場所</h3>
@@ -585,9 +620,11 @@ footer { color: var(--muted); font-size: 12px; }
           <tr><td>タスクの設定を確かめたい</td><td><code>taskschd.msc</code> の <code>PCManagement</code> フォルダ。MachineUpdate は「起動時（5 分遅延）」と「6 時間ごと」、UserUpdate は「ログオン時（全ユーザー）」。<code>(Get-ScheduledTask -TaskPath '\PCManagement\' -TaskName MachineUpdate).Principal</code> の UserId が SYSTEM</td></tr>
           <tr><td>フォルダの権限を確かめたい</td><td><code>icacls C:\ProgramData\PCManagement</code>（SYSTEM・Administrators フル、Users 読み取りだけ）</td></tr>
           <tr><td>winget が SYSTEM から見えない</td><td>outbox のレポートの <code>packages.winget</code> / <code>packages.choco</code> に入れたアプリが並ぶか</td></tr>
+          <tr><td>各アプリが入っているか確認したい</td><td><code>Setup.cmd</code> を開くと左欄にロール・タグごとの全対象アプリの導入状況（<code>済</code> / <code>未</code> とバージョン）が表示される。手動で再集計したいときは「アプリ再確認」を押す</td></tr>
+          <tr><td><code>nvm</code> / <code>npm</code> が見つからない</td><td>NVM for Windows v2（<code>AuthorSoftware.NVMWindows</code>）はユーザー単位インストーラーのため <code>wingetUser</code>（ユーザー段）で導入する。旧 Chocolatey 版の <code>nvm</code> が残っている場合は <code>choco uninstall nvm nvm.install -y</code> で整理してからユーザー段を再実行する</td></tr>
           <tr><td>ユーザー段が動いたか</td><td>サインアウト → サインインして 1 分ほど待ち、<code>user-update-YYYYMMDD.log</code> を見る</td></tr>
           <tr><td>choco 未導入で <code>-Only choco</code> が失敗</td><td>choco 自体は winget の <code>Chocolatey.Chocolatey</code> で入るため、choco が無い環境で単体使用すると失敗する</td></tr>
-          <tr><td>自動更新自体をテストしたい</td><td><code>Invoke-Pester -Path windows/updater/tests</code>（Pester 5）</td></tr>
+          <tr><td>自動更新自体をテストしたい</td><td><code>Invoke-Pester -Path windows/tests</code>（Pester 5）</td></tr>
         </table></div>
       </section>
 
@@ -601,13 +638,13 @@ footer { color: var(--muted); font-size: 12px; }
           <tr><td>3</td><td>管理サーバー（remote 機）とダッシュボードへの報告送信</td><td><span class="pill t-bad">未実装</span></td></tr>
           <tr><td>4</td><td>WAU 許可リスト、choco 自作パッケージのサーバー配信化</td><td><span class="pill t-bad">未実装</span></td></tr>
           <tr><td>5</td><td>LGPO 層（base / remote / lending）の適用</td><td><span class="pill t-bad">未実装</span></td></tr>
-          <tr><td>6</td><td>USB 導入（<code>Setup.cmd</code>・ホスト名選択・Tailnet ごとの参加）</td><td><span class="pill t-bad">未実装</span></td></tr>
+          <tr><td>6</td><td>USB 導入（ホスト名選択・Tailnet ごとの無人参加）。※ <code>Setup.cmd</code> 画面は実装済み</td><td><span class="pill t-warn">一部実装済み</span></td></tr>
           <tr><td>7</td><td>lending 仕上げ（Tailnet 共有と ACL、利用者アカウント、<code>-ResetLending</code>）</td><td><span class="pill t-bad">未実装</span></td></tr>
         </table></div>
 
         <h3>既知の制限</h3>
         <ul>
-          <li>個々のアプリの導入失敗は、レポートの「失敗」には出ない</li>
+          <li>個々のアプリの導入失敗は、レポートの「失敗」には出ない（手元では <code>Setup.cmd</code> 画面の左欄で未導入を確認できる）</li>
           <li>outbox は送信先が無いため、レポートが溜まり続ける</li>
           <li>実機では未検証。まず検証用 PC（private、ring = main）で確かめてから広げる（手順は <code>windows/updater/README.md</code>）</li>
           <li>自動更新スクリプトに、<code>-Prune</code> 相当の自動削除・WAU・LGPO はまだ入っていない</li>
@@ -616,6 +653,206 @@ footer { color: var(--muted); font-size: 12px; }
         </ul>
       </section>
     </div>
+  </div>
+  </section>
+
+  <section class="tabpanel" id="panel-setup" role="tabpanel" aria-labelledby="tab-setup" hidden>
+  <div class="arch">
+    <p class="lead">リポジトリ直下の <code>Setup.cmd</code> をダブルクリックしたときに裏で動く構成（WinForms 画面・マシン段／ユーザー段の 2 段自動更新・権限境界・ロール別分岐）の全体図です。PowerShell・Windows 標準機能・winget / choco のみで動作し、LLM（AI）は使いません。</p>
+
+    <article class="arch-card">
+      <h2>1. 全体アーキテクチャと実行フロー</h2>
+      <p><code>Setup.cmd</code> は入口と表示だけを担当し、実処理は既存スクリプトを子プロセスまたはタスクスケジューラ経由で実行します。</p>
+      <div class="arch-svgwrap">
+        <svg viewBox="0 0 1060 520" role="img" aria-label="Setup.cmd の全体アーキテクチャ図">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)"/>
+            </marker>
+            <marker id="arr-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"/>
+            </marker>
+          </defs>
+
+          <!-- Entry: Setup.cmd -->
+          <rect x="16" y="20" width="190" height="72" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="111" y="47" text-anchor="middle" font-size="14" font-weight="700" fill="var(--accent)">Setup.cmd</text>
+          <text x="111" y="66" text-anchor="middle" font-size="11.5" fill="var(--muted)">ダブルクリック → UAC 昇格</text>
+          <text x="111" y="82" text-anchor="middle" font-size="11" fill="var(--muted)">powershell -STA -WindowStyle Hidden</text>
+
+          <line x1="206" y1="56" x2="254" y2="56" stroke="var(--accent)" stroke-width="2" marker-end="url(#arr-acc)"/>
+
+          <!-- GUI: Show-SetupWindow.ps1 -->
+          <rect x="256" y="14" width="330" height="106" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="421" y="37" text-anchor="middle" font-size="14" font-weight="700" fill="var(--fg)">Show-SetupWindow.ps1（WinForms 画面）</text>
+          <text x="272" y="57" font-size="11.5" fill="var(--muted)">・上部: 状態表示 (UpdaterCore.psm1 / Get-SetupStatus)</text>
+          <text x="272" y="75" font-size="11.5" fill="var(--muted)">・左欄: 非同期アプリ導入判定 (Start-AppInventory → 済/未)</text>
+          <text x="272" y="93" font-size="11.5" fill="var(--muted)">・右欄: 1秒タイマーで子出力＆マシン段ログを追跡表示</text>
+          <text x="272" y="110" font-size="11.5" fill="var(--muted)">・タブ2: ボタンの説明・手順 ＋ 全ボタン ToolTip</text>
+
+          <!-- Shared Logic: UpdaterCore.psm1 -->
+          <rect x="650" y="14" width="390" height="106" rx="8" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="5 3"/>
+          <text x="845" y="37" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--fg)">UpdaterCore.psm1 ＋ fleet/*.json（共通ロジック・定義）</text>
+          <text x="666" y="57" font-size="11.5" fill="var(--muted)">・fleet/hosts.json（ホスト名 → role / ring / tags）</text>
+          <text x="666" y="75" font-size="11.5" fill="var(--muted)">・fleet/packages/{base,role,tags/*}.json（あるべきアプリ一覧）</text>
+          <text x="666" y="93" font-size="11.5" fill="var(--muted)">・Get-SetupStatus / Get-AppInstallStatus / Get-TailscaleUpArgs</text>
+          <text x="666" y="110" font-size="11.5" fill="var(--muted)">・Pester テスト（windows/tests/）で OS 非依存に検証</text>
+
+          <line x1="586" y1="66" x2="648" y2="66" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+
+          <!-- Branch: Register-Updater.ps1 -RunNow -->
+          <line x1="350" y1="120" x2="350" y2="160" stroke="var(--accent)" stroke-width="2" marker-end="url(#arr-acc)"/>
+          <text x="360" y="145" font-size="11" font-weight="700" fill="var(--accent)">「2. セットアップ／今すぐ更新」</text>
+
+          <rect x="190" y="162" width="320" height="58" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.8"/>
+          <text x="350" y="185" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--fg)">Register-Updater.ps1 -RunNow</text>
+          <text x="350" y="205" text-anchor="middle" font-size="11.5" fill="var(--muted)">bin\ へコピー・2タスク登録 → force-next-run で即実行</text>
+
+          <!-- Machine Stage (SYSTEM) -->
+          <line x1="270" y1="220" x2="270" y2="258" stroke="var(--warn)" stroke-width="2" marker-end="url(#arr)"/>
+          <rect x="16" y="260" width="495" height="242" rx="8" fill="var(--surface)" stroke="var(--warn)" stroke-width="2"/>
+          <rect x="16" y="260" width="495" height="28" rx="7" fill="var(--warn-bg)"/>
+          <text x="28" y="279" font-size="13" font-weight="700" fill="var(--warn)">マシン段 — Invoke-MachineUpdate.ps1（SYSTEM 権限・全ロール）</text>
+          <text x="28" y="308" font-size="11.5" fill="var(--fg)">① GitHub main の hosts.json と ring ブランチ最新 SHA を確認</text>
+          <text x="28" y="328" font-size="11.5" fill="var(--fg)">② SHA / 台帳変化 / 24h 経過 / force なら archive/&lt;sha&gt;.zip を repo\&lt;sha&gt;\ へ展開</text>
+          <text x="28" y="352" font-size="12" font-weight="700" fill="var(--fg)">③ 展開先からマシン系スクリプトを実行:</text>
+          <text x="40" y="372" font-size="11.5" fill="var(--muted)">• Install-Apps.ps1 -Scope Machine（winget / choco / local 自作パッケージ）</text>
+          <text x="40" y="391" font-size="11.5" fill="var(--muted)">• Set-WindowsSettings.ps1 -Part Machine（Windows Sandbox 等の機能有効化）</text>
+          <text x="40" y="410" font-size="11.5" fill="var(--muted)">• Set-ServerMode.ps1 -Mode On（remote のみ: 電源・WU停止・sshd・Tailscale）</text>
+          <text x="28" y="434" font-size="11.5" fill="var(--fg)">④ state.json 保存・bin\ 自己更新・outbox\ へレポート JSON 出力</text>
+          <text x="28" y="456" font-size="11" fill="var(--muted)">定期実行: 起動 5 分後 ＆ 6 時間ごと（タスク \PCManagement\MachineUpdate）</text>
+          <text x="28" y="474" font-size="11" fill="var(--muted)">書込先: C:\ProgramData\PCManagement\（SYSTEM / Admins のみ書込可）</text>
+          <text x="28" y="492" font-size="11" fill="var(--muted)">ロック: update.lock で多重起動を防止</text>
+
+          <!-- User Stage (Logged-in user) -->
+          <line x1="430" y1="220" x2="430" y2="240" stroke="var(--ok)" stroke-width="2"/>
+          <line x1="430" y1="240" x2="760" y2="240" stroke="var(--ok)" stroke-width="2"/>
+          <line x1="760" y1="240" x2="760" y2="258" stroke="var(--ok)" stroke-width="2" marker-end="url(#arr)"/>
+          <text x="530" y="234" font-size="11" font-weight="700" fill="var(--ok)">マシン段完了後に続けて実行（private / remote）</text>
+
+          <rect x="536" y="260" width="504" height="242" rx="8" fill="var(--surface)" stroke="var(--ok)" stroke-width="2"/>
+          <rect x="536" y="260" width="504" height="28" rx="7" fill="var(--ok-bg)"/>
+          <text x="548" y="279" font-size="13" font-weight="700" fill="var(--ok)">ユーザー段 — Invoke-UserUpdate.ps1（本人権限・private / remote）</text>
+          <text x="548" y="308" font-size="11.5" fill="var(--fg)">① マシン段の state.json から適用済み repo\&lt;sha&gt;\ と role / tags を参照</text>
+          <text x="548" y="330" font-size="12" font-weight="700" fill="var(--fg)">② 本人領域のアプリと設定を適用:</text>
+          <text x="560" y="350" font-size="11.5" fill="var(--muted)">• Install-Apps.ps1 -Scope User:</text>
+          <text x="574" y="368" font-size="11" fill="var(--muted)">- wingetUser（Orca / NVM v2 / Claude Code / Beeper / BWS / BGInfo 等）</text>
+          <text x="574" y="385" font-size="11" fill="var(--muted)">- Node 22 via nvm → npm -g（1件ずつ＋nvm reshim）→ uv → cargo → PS モジュール</text>
+          <text x="560" y="404" font-size="11.5" fill="var(--muted)">• Set-Aliases.ps1（本人の $PROFILE 再生成）・Set-McpServers.ps1</text>
+          <text x="560" y="423" font-size="11.5" fill="var(--muted)">• 初回のみ: Set-WindowsSettings.ps1 -Part User（ショートカット削除・黒単色壁紙</text>
+          <text x="574" y="440" font-size="11" fill="var(--muted)">＆BGInfo 適用＋Run 登録・Docker WSL）＋ Set-Workspace.ps1（~/workspace）</text>
+          <text x="548" y="464" font-size="11" fill="var(--muted)">定期実行: 全ユーザーログオン 1 分後（タスク \PCManagement\UserUpdate）</text>
+          <text x="548" y="482" font-size="11" fill="var(--muted)">書込先: %LOCALAPPDATA%\PCManagement\（user-state.json / logs）</text>
+          <text x="548" y="497" font-size="11" fill="var(--muted)">※ lending はユーザー段なし</text>
+
+          <!-- Side manual actions -->
+          <line x1="510" y1="120" x2="770" y2="160" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+          <rect x="570" y="162" width="470" height="58" rx="8" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5"/>
+          <text x="805" y="184" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--fg)">対話・手動ステップ（画面の他ボタンから起動）</text>
+          <text x="805" y="204" text-anchor="middle" font-size="11" fill="var(--muted)">3. WSL (Setup-Wsl.ps1) / bws 同期 (Initialize-Security.ps1) / 4. Tailscale / デスクトップ整理</text>
+        </svg>
+      </div>
+    </article>
+
+    <article class="arch-card">
+      <h2>2. 画面レイアウトと各ボタンの役割（クリックして詳細表示）</h2>
+      <p>下の画面モック内のボタンを押すと、そのボタンが裏でどのスクリプトをどの権限で呼ぶかを確認できます。</p>
+      <div class="arch-sim">
+        <div class="win-mock" aria-label="Setup.cmd 画面のモック">
+          <div class="win-bar"><span>PC セットアップ — WSB3-REMOTE</span><span>WinForms / PS 5.1</span></div>
+          <div class="win-status">
+            <span style="color:var(--ok)">ホスト: WSB3-REMOTE　ロール: remote　ring: main　tags: なし</span>
+            <span style="color:var(--ok)">適用済み: 2a8f315（2026-12-03 07:00） / 手元のコピー: 2a8f315</span>
+            <span style="color:var(--ok)">自動更新のタスク: 登録済み　前回 2026-12-03 07:00 成功</span>
+          </div>
+          <div class="win-btns" id="arch-btns" role="group" aria-label="Setup.cmd のボタン一覧"></div>
+          <div class="win-panes">
+            <div class="win-pane">
+              <b>左欄: アプリ導入状況（非同期チェック）</b>
+              <span style="color:var(--ok)">アプリ導入状況: 41 / 44 済（未導入: 3 件）</span>
+              <span class="mono" style="color:var(--bad)">[未] winget …（未導入を先頭に表示）</span>
+              <span class="mono" style="color:var(--ok)">[済] wingetUser AuthorSoftware.NVMWindows 2.0.1</span>
+              <span class="mono" style="color:var(--ok)">[済] npm @google/clasp 3.4.1</span>
+            </div>
+            <div class="win-pane">
+              <b>右欄: 実行ログ（1秒タイマー追従）</b>
+              <span class="mono">===== セットアップ／今すぐ更新 を開始 =====</span>
+              <span class="mono">… 一時ファイル＋マシン段ログを統合表示 …</span>
+              <span style="color:var(--muted)">※ タブ2「ボタンの説明・手順」に全解説あり</span>
+            </div>
+          </div>
+        </div>
+        <div class="arch-detail" id="arch-detail" aria-live="polite"></div>
+      </div>
+    </article>
+
+    <article class="arch-card">
+      <h2>3. 権限境界とデータ配置（なぜ 2 段に分かれているか）</h2>
+      <p>セキュリティ（標準ユーザーが置いたファイルを SYSTEM が実行しない）と、ユーザー単位インストーラー（NVM v2・Orca・Claude Code・BWS・BGInfo 等）が SYSTEM プロファイルに入ってしまう問題の回避のため、実行権限とデータ置き場を厳密に分離しています。</p>
+      <div class="arch-cols">
+        <div class="arch-box" style="--tone:var(--warn)">
+          <h3>マシン段（SYSTEM 権限）<span class="pill t-warn">全ロール</span></h3>
+          <ul>
+            <li><b>データ置き場</b>: <code>C:\ProgramData\PCManagement\</code>（継承を切断し <b>SYSTEM / Administrators のみ書込可</b>、Users は読取のみ）</li>
+            <li><b>主なファイル</b>: <code>state.json</code>・<code>repo\&lt;sha&gt;\</code>（新旧 2 世代）・<code>bin\</code>・<code>logs\update-YYYYMMDD.log</code>・<code>outbox\</code>・<code>update.lock</code></li>
+            <li><b>対象パッケージ</b>: 全ユーザー共通で入る <code>winget</code>・<code>choco</code>・<code>local</code>（bartender 等）</li>
+            <li><b>OS 設定</b>: Windows の機能（Sandbox）・<code>remote</code> のサーバー化（電源・WU 無効化・sshd・Tailscale 自動起動）</li>
+          </ul>
+        </div>
+        <div class="arch-box" style="--tone:var(--ok)">
+          <h3>ユーザー段（ログイン本人権限）<span class="pill t-ok">private / remote</span></h3>
+          <ul>
+            <li><b>データ置き場</b>: <code>%LOCALAPPDATA%\PCManagement\</code>（<code>user-state.json</code>・<code>logs\user-update-YYYYMMDD.log</code>・<code>bginfo.bgi</code>）</li>
+            <li><b>対象パッケージ</b>: ユーザー領域／ユーザーセッション専用の <code>wingetUser</code>（Orca・NVM for Windows v2・Claude Code・Beeper・BWS・BGInfo・MSIX・portable）・Node 22 via nvm・<code>npm</code>・<code>uv</code>・<code>cargo</code>・PowerShell モジュール（NuGet 非対話導入）</li>
+            <li><b>ユーザー設定</b>: 本人の <code>$PROFILE</code>（<code>Set-Aliases.ps1</code>）・MCP 設定・初回のみのデスクトップ整理（ショートカット全削除・黒単色壁紙・BGInfo＋Run 登録）・<code>~/workspace</code></li>
+            <li><b>秘密情報</b>: <code>bws</code> → <code>SecretStore (LocalStore)</code> は手動実行のみ（<code>lending</code> には置かない）</li>
+          </ul>
+        </div>
+      </div>
+    </article>
+
+    <article class="arch-card">
+      <h2>4. ロール別動作マトリクス</h2>
+      <div class="tablebox"><table>
+        <thead>
+          <tr><th>機能 / 項目</th><th>private（私用兼開発）</th><th>remote（常時稼働サーバー）</th><th>lending（貸出 PC）</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>マシン段（<code>MachineUpdate</code>）</td><td><span class="pill t-ok">実行</span></td><td><span class="pill t-ok">実行</span>（＋<code>Set-ServerMode</code>）</td><td><span class="pill t-ok">実行</span>（タグで <code>bartender</code> 等）</td></tr>
+          <tr><td>ユーザー段（<code>UserUpdate</code>）</td><td><span class="pill t-ok">実行</span></td><td><span class="pill t-ok">実行</span></td><td><span class="pill t-idle">なし</span></td></tr>
+          <tr><td><code>wingetUser</code> / <code>npm</code> / <code>uv</code></td><td><span class="pill t-ok">導入</span>（<code>Beeper</code> 含む）</td><td><span class="pill t-ok">導入</span>（開発ツール中心）</td><td><span class="pill t-idle">対象外</span></td></tr>
+          <tr><td><code>bws</code> 秘密情報同期</td><td>任意（手動）</td><td><span class="pill t-ok">推奨</span>（<code>TAILSCALE_AUTHKEY_REMOTE</code> 等）</td><td><span class="pill t-idle">置かない</span>（個人秘密は保存しない）</td></tr>
+          <tr><td>4. Tailscale ログイン</td><td>別窓でブラウザログイン（<code>tailscale up</code>）</td><td><code>TAILSCALE_AUTHKEY_REMOTE</code>（環境変数→<code>LocalStore</code>→画面入力）で <code>--unattended</code> 参加</td><td><code>TAILSCALE_AUTHKEY_LENDING</code>（環境変数→<code>LocalStore</code>→画面入力）で <code>--unattended</code> 参加</td></tr>
+          <tr><td>所属 Tailnet</td><td>自分の Tailnet（<code>own</code>）</td><td>自分の Tailnet（<code>own</code>。管理サーバーを <code>lending</code> へ共有）</td><td><code>lending</code> Tailnet（端末間遮断）</td></tr>
+          <tr><td>デスクトップ整理・壁紙・BGInfo</td><td>ユーザー段初回（または手動ボタン）</td><td>ユーザー段初回（または手動ボタン）</td><td>必要時のみ手動ボタン</td></tr>
+        </tbody>
+      </table></div>
+    </article>
+
+    <article class="arch-card">
+      <h2>5. 関連ファイル構成・責務一覧</h2>
+      <div class="tablebox"><table>
+        <thead>
+          <tr><th>パス</th><th>責務</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="mono">Setup.cmd</td><td>入口のバッチファイル。<code>Show-SetupWindow.ps1</code> を非表示コンソール＋STA で起動</td></tr>
+          <tr><td class="mono">windows/ui/Show-SetupWindow.ps1</td><td>WinForms セットアップ画面（UAC 昇格・状態表示・非同期アプリ導入確認・9 ボタン・ログ追跡・ボタン説明タブ）</td></tr>
+          <tr><td class="mono">windows/updater/UpdaterCore.psm1</td><td>OS 非依存の共通ロジック（台帳読込・適用要否・パッケージ合成・各種パーサー・アプリ導入判定・Tailscale 引数生成・ロック）</td></tr>
+          <tr><td class="mono">windows/updater/Register-Updater.ps1</td><td><code>C:\ProgramData\PCManagement\</code> の ACL 保護・<code>bin\</code> コピー・2 タスク登録・<code>-RunNow</code> での初回／即時実行</td></tr>
+          <tr><td class="mono">windows/updater/Invoke-MachineUpdate.ps1</td><td>マシン段本体（SYSTEM）。GitHub 確認・スナップショット展開・<code>-Scope Machine</code> 適用・レポート生成</td></tr>
+          <tr><td class="mono">windows/updater/Invoke-UserUpdate.ps1</td><td>ユーザー段本体（本人）。<code>-Scope User</code> 適用・エイリアス・MCP・初回のみのデスクトップ整理＆workspace</td></tr>
+          <tr><td class="mono">windows/installer/Install-Apps.ps1</td><td>パッケージ導入本体（<code>winget</code> / <code>wingetUser</code>〔<code>--scope</code> フォールバック〕/ <code>choco</code> / <code>local</code> / <code>nvm</code> v2 / <code>npm</code> / <code>uv</code> / <code>cargo</code> / PS モジュール）</td></tr>
+          <tr><td class="mono">windows/tools/Initialize-Security.ps1</td><td><code>bws</code>（Bitwarden Secrets Manager）から <code>SecretStore (LocalStore)</code> への秘密情報同期</td></tr>
+          <tr><td class="mono">windows/tools/Setup-Wsl.ps1 等</td><td>手動 1 回用の単発ツール群（WSL 初期設定・WSL workspace マウント・Orca クライアント・Office ODT）</td></tr>
+          <tr><td class="mono">windows/settings/Set-WindowsSettings.ps1</td><td>OS 設定の入口（<code>-Part Machine</code>: Windows 機能、<code>-Part User</code>: デスクトップ整理＋Docker WSL 連携）</td></tr>
+          <tr><td class="mono">windows/settings/Clear-DesktopTaskbar.ps1</td><td>デスクトップ（OneDrive 対応）＆タスクバーのショートカット全削除・検索バー非表示・黒単色壁紙（<code>#000000</code>）・BGInfo 適用＆ログオン自動起動登録</td></tr>
+          <tr><td class="mono">windows/settings/Set-Workspace.ps1</td><td><code>~/workspace</code> ディレクトリの作成</td></tr>
+          <tr><td class="mono">windows/settings/Set-ServerMode.ps1</td><td><code>remote</code> 向け 24 時間稼働設定（スリープ／WU 無効化・sshd・Tailscale 自動起動）</td></tr>
+          <tr><td class="mono">fleet/hosts.json・fleet/packages/*.json</td><td>端末台帳（role / ring / tags）とロール・タグ別パッケージ定義の正データ</td></tr>
+        </tbody>
+      </table></div>
+    </article>
   </div>
   </section>
 </div>
@@ -824,7 +1061,7 @@ $('rows').addEventListener('keydown', (e) => {
 for (const id of ['f-role', 'f-tailnet']) $(id).addEventListener('change', renderTable);
 
 // ---- タブ ----
-const TABS = ['hosts', 'apps', 'perms', 'usage'];
+const TABS = ['hosts', 'apps', 'perms', 'usage', 'setup'];
 function showTab(name) {
   if (!TABS.includes(name)) name = 'hosts';
   for (const t of TABS) {
@@ -844,6 +1081,145 @@ document.querySelector('.tabs').addEventListener('keydown', (e) => {
   showTab(next); $(`tab-${next}`).focus();
 });
 showTab(location.hash.slice(1));
+
+// ---- Setup.cmd の構造タブ（fetch に依存せずローカル表示でも動く） ----
+const SETUP_BUTTONS = [
+  {
+    key: 'pull', label: '最新にする', tone: 't-ok', when: '最初に押す',
+    priv: '管理者（子プロセス）',
+    cmd: 'git -C <repoRoot> pull --ff-only',
+    steps: [
+      'git status --porcelain で手元の未コミット変更を確認',
+      '変更があれば安全のため中止し、一覧をログに表示',
+      '問題なければ fast-forward で最新コミットを取り込み、完了後にアプリ導入状況を再集計',
+    ],
+    roles: '全ロール共通（マシン段実行中はロック競合を避けるため無効化）',
+    io: '参照: ローカル Git リポジトリ / 出力: 画面右欄ログ',
+  },
+  {
+    key: 'check', label: '1. 確認（何も変えない）', tone: 't-ok', when: 'セットアップや更新の前に',
+    priv: '管理者（子プロセス）',
+    cmd: 'windows\\updater\\Invoke-MachineUpdate.ps1 -DryRun',
+    steps: [
+      'GitHub main の fleet/hosts.json と ring ブランチ最新 SHA を確認',
+      'zip は落とさず、手元のリポジトリコピーで各スクリプトを -DryRun 実行',
+      '結果バーが緑（failures=0）なら「2. セットアップ／今すぐ更新」へ進める',
+    ],
+    roles: '全ロール共通（未登録ホストでも台帳エラーを安全に確認可能）',
+    io: '変更なし（state.json / outbox / ログは書かない）',
+  },
+  {
+    key: 'setup', label: '2. セットアップ／今すぐ更新', tone: 't-warn', when: '初回セットアップ・即時反映時',
+    priv: 'タスク登録(管理者) → マシン段(SYSTEM) → ユーザー段(本人)',
+    cmd: 'windows\\updater\\Register-Updater.ps1 -RunNow',
+    steps: [
+      'C:\\ProgramData\\PCManagement\\ の ACL を保護し bin\\ へ最新スクリプトをコピー',
+      'MachineUpdate（SYSTEM）と UserUpdate（ログオン時）の 2 タスクを冪等登録',
+      'force-next-run を置いて MachineUpdate を即時実行・待機（ログを画面右欄へリアルタイム追跡）',
+      'private / remote では続けて Invoke-UserUpdate.ps1 -Force を実行（wingetUser / NVM v2 / Node 22 / npm / uv / エイリアス / 初回デスクトップ整理）',
+      '完了後、左欄のアプリ導入状況を自動で再集計',
+    ],
+    roles: 'private / remote: マシン段＋ユーザー段（remote は ServerMode 込み） / lending: マシン段のみ',
+    io: 'C:\\ProgramData\\PCManagement\\{state.json,repo\\,logs\\,outbox\\}・%LOCALAPPDATA%\\PCManagement\\',
+  },
+  {
+    key: 'wsl', label: '3. WSL（再起動の後）', tone: 't-idle', when: '初回セットアップの再起動後',
+    priv: '管理者（対話用の別窓）',
+    cmd: 'windows\\tools\\Setup-Wsl.ps1',
+    steps: [
+      'Ubuntu の初回起動時にユーザー名とパスワードを対話入力する必要があるため別窓で起動',
+      'WSL 既定ディストリビューションの初期セットアップを実施',
+    ],
+    roles: 'private / remote 向け（lending では不要）',
+    io: '別ウィンドウのコンソール上で対話実行',
+  },
+  {
+    key: 'bws', label: 'bws 秘密情報同期', tone: 't-ok', when: 'remote の Tailscale 参加前・API キー同期時',
+    priv: '本人（対話用の別窓）',
+    cmd: 'windows\\tools\\Initialize-Security.ps1',
+    steps: [
+      'bws.exe（winget の %LOCALAPPDATA%\\Microsoft\\WinGet\\Links 等も探索）を確認',
+      'Bitwarden Secrets Manager のアクセストークンを対話入力（セッション終了時に破棄）',
+      '環境変数名規則（^[A-Za-z_][A-Za-z0-9_]*$）に合う全シークレットを SecretStore (LocalStore) へ保存',
+    ],
+    roles: 'remote（TAILSCALE_AUTHKEY_REMOTE 等）/ private 向け。lending には個人秘密を置かない',
+    io: '書込: PowerShell SecretStore（LocalStore）',
+  },
+  {
+    key: 'tailscale', label: '4. Tailscale にログイン', tone: 't-ok', when: 'アプリ導入後（remote は bws 同期後）',
+    priv: '管理者（--unattended に必要）',
+    cmd: 'private: tailscale up ／ remote・lending: tailscale up --unattended --auth-key=file:<一時ファイル>',
+    steps: [
+      'hosts.json のロールを UpdaterCore.psm1 (Get-TailscaleLoginMode) で判定',
+      'private: 別窓で tailscale up を起動してブラウザログイン',
+      'remote / lending: TAILSCALE_AUTHKEY_REMOTE / TAILSCALE_AUTHKEY_LENDING を「①環境変数 → ②LocalStore → ③マスク入力ダイアログ」の順で取得',
+      '一時ファイル（ts-authkey.tmp）へ書き出し --auth-key=file:... で実行し、finally で即削除（引数・ログにキーを残さない）',
+    ],
+    roles: 'private: ブラウザ（own） / remote: 無人参加（own） / lending: 無人参加（lending）',
+    io: '一時ファイル: %TEMP%\\PCManagementSetup\\ts-authkey.tmp（実行後即削除）',
+  },
+  {
+    key: 'desktop', label: 'デスクトップ整理・workspace', tone: 't-ok', when: '初回未実施 PC・壁紙/BGInfo 再適用時',
+    priv: '管理者（子プロセス）',
+    cmd: 'windows\\Start-Setup.ps1 -WindowsSettings -Workspace',
+    steps: [
+      'Clear-DesktopTaskbar.ps1: Public ＆ ユーザーデスクトップ（OneDrive リダイレクト先含む）とタスクバーのショートカット全削除、Taskband キャッシュ削除、検索バー非表示',
+      '壁紙を黒の単色（#000000）に設定（レジストリ＋Win32 API 即時反映）し、explorer.exe を再起動',
+      'BGInfo の EULA を自動同意してサイレント適用し、HKCU\\...\\Run\\BGInfo にログオン時自動更新を登録',
+      'Docker Desktop の Ubuntu WSL 連携を追加し、Set-Workspace.ps1 で ~/workspace を作成',
+    ],
+    roles: '全ロールで手動実行可（private / remote はユーザー段初回でも自動実行）',
+    io: 'HKCU レジストリ（Taskband / Search / Colors / Desktop / Wallpapers / Run\\BGInfo）・~/workspace',
+  },
+  {
+    key: 'apps', label: 'アプリ再確認', tone: 't-idle', when: '左欄の導入一覧を最新にしたいとき',
+    priv: '子プロセス（非同期）',
+    cmd: 'Start-AppInventory（winget export / choco list / npm ls -g / uv tool list / cargo install --list）',
+    steps: [
+      'Machine＋User の PATH（NVM v2 の shims 含む）を再読込した子プロセスで各マネージャを 1 回ずつ照会',
+      '結果を inventory.json 経由で受け取り、UpdaterCore.psm1 の Get-AppInstallStatus で対象一覧と突合',
+      '未導入（未・赤）を上部に、導入済み（済・緑＋バージョン）を下部に一覧表示',
+    ],
+    roles: '登録済みホストの role / tags に応じた fleet/packages/*.json と照合',
+    io: '一時ファイル: %TEMP%\\PCManagementSetup\\inventory.json（読込後削除）',
+  },
+  {
+    key: 'logs', label: 'ログのフォルダを開く', tone: 't-idle', when: '失敗詳細や過去ログを見たいとき',
+    priv: '通常（Explorer 起動）',
+    cmd: 'explorer.exe C:\\ProgramData\\PCManagement\\logs',
+    steps: [
+      'マシン段の日次ログ（update-YYYYMMDD.log、30 日保持）フォルダをエクスプローラーで開く',
+      'ユーザー段のログは %LOCALAPPDATA%\\PCManagement\\logs\\user-update-YYYYMMDD.log に保存',
+    ],
+    roles: '全ロール共通',
+    io: '参照: C:\\ProgramData\\PCManagement\\logs',
+  },
+];
+
+let activeSetupBtn = 'setup';
+function renderSetupSim() {
+  const btnsEl = $('arch-btns'), detailEl = $('arch-detail');
+  if (!btnsEl || !detailEl) return;
+  btnsEl.innerHTML = SETUP_BUTTONS.map((b) =>
+    `<button type="button" class="win-btn" data-key="${b.key}" aria-pressed="${b.key === activeSetupBtn}">${esc(b.label)}</button>`
+  ).join('');
+  const cur = SETUP_BUTTONS.find((b) => b.key === activeSetupBtn) || SETUP_BUTTONS[0];
+  detailEl.innerHTML = `
+    <h3>${esc(cur.label)} <span class="pill ${cur.tone}">${esc(cur.when)}</span></h3>
+    <dl>
+      <dt>実行権限</dt><dd>${esc(cur.priv)}</dd>
+      <dt>実行内容</dt><dd><code>${esc(cur.cmd)}</code></dd>
+      <dt>処理の流れ</dt><dd><ul>${cur.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></dd>
+      <dt>ロール別の動き</dt><dd>${esc(cur.roles)}</dd>
+      <dt>参照・出力</dt><dd>${esc(cur.io)}</dd>
+    </dl>`;
+}
+$('arch-btns')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.win-btn'); if (!b) return;
+  activeSetupBtn = b.dataset.key;
+  renderSetupSim();
+});
+renderSetupSim();
 
 // 使い方の目次: ハッシュは変えず、このタブの中で節へスクロールする
 document.querySelector('.usage .toc').addEventListener('click', (e) => {
@@ -870,7 +1246,8 @@ async function buildApps(cfg, hosts) {
     rows.get(k).cells[key] = how;
   };
   for (const m of MANAGERS) {
-    for (const id of base[m] || []) for (const r of ROLES) add(m, id, r, 'base');
+    const baseRoles = m === 'wingetUser' ? ROLES.filter((r) => r !== 'lending') : ROLES;
+    for (const id of base[m] || []) for (const r of baseRoles) add(m, id, r, 'base');
     for (const c of columns) for (const id of files[c.key][m] || []) add(m, id, c.key, 'own');
   }
   return { columns, rows: [...rows.values()] };
@@ -899,7 +1276,8 @@ function renderApps() {
     const rows = APPS.rows.filter((r) => r.manager === m && (!q || r.id.toLowerCase().includes(q)))
       .sort((a, b) => a.id.localeCompare(b.id));
     if (!rows.length) continue;
-    body += `<tr class="group"><th colspan="${cols.length + 2}">${m}${m === 'local' ? '（自作 choco パッケージ）' : ''} · ${rows.length} 件</th></tr>`;
+    const groupNote = { wingetUser: '（ユーザー段 winget）', local: '（自作 choco パッケージ）' }[m] || '';
+    body += `<tr class="group"><th colspan="${cols.length + 2}">${m}${groupNote} · ${rows.length} 件</th></tr>`;
     body += rows.map((r) => {
       const cells = cols.map((c) => {
         const how = r.cells[c.key];

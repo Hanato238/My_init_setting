@@ -10,7 +10,7 @@ param(
 # WSL-only ~/workspace.
 #
 # Same WSL-availability/path-conversion pattern as
-# windows/installer/Setup-Wsl.ps1 (wsl wslpath to convert the Windows path,
+# windows/tools/Setup-Wsl.ps1 (wsl wslpath to convert the Windows path,
 # `wsl --` to run a command inside the default WSL distro).
 
 Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -43,7 +43,7 @@ if (-not $distros) {
     return
 }
 
-# PSScriptRoot = windows\settings\ -> repo root is 2 levels up
+# PSScriptRoot = windows\tools\ -> repo root is 2 levels up
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $wslRepoRoot = (wsl wslpath ($repoRoot.Replace('\', '/'))).Trim()
 $wslWorkspacePath = (wsl wslpath ($workspacePath.Replace('\', '/'))).Trim()

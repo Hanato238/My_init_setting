@@ -32,7 +32,7 @@ case "$CATEGORY" in
         # Takes an extra arg (the Windows workspace dir's WSL path, e.g.
         # /mnt/c/Users/<user>/workspace) - not handled by run_if_exists,
         # which doesn't forward args. Normally invoked from
-        # windows/settings/Set-WslWorkspaceMount.ps1; see mount_workspace.sh
+        # windows/tools/Set-WslWorkspaceMount.ps1; see mount_workspace.sh
         # for standalone usage.
         if [[ -f "$SCRIPT_DIR/mount_workspace.sh" ]]; then
             echo ""

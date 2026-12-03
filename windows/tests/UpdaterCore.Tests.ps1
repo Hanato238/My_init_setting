@@ -1,8 +1,8 @@
 ﻿# Pester 5 tests for UpdaterCore.psm1 (OS-independent; runs on Linux pwsh too).
-#   Invoke-Pester -Path windows/updater/tests
+#   Invoke-Pester -Path windows/tests
 
 BeforeAll {
-    Import-Module "$PSScriptRoot/../UpdaterCore.psm1" -Force
+    Import-Module "$PSScriptRoot/../updater/UpdaterCore.psm1" -Force
     $script:now = [datetime]'2026-11-29T12:00:00'
     $script:shaA = 'a' * 40
     $script:shaB = 'b' * 40
@@ -30,7 +30,7 @@ Describe 'Get-FleetUrl' {
 
 Describe 'Get-HostEntry' {
     BeforeAll {
-        $script:hosts = Get-Content "$PSScriptRoot/../../../fleet/hosts.json" -Raw | ConvertFrom-Json
+        $script:hosts = Get-Content "$PSScriptRoot/../../fleet/hosts.json" -Raw | ConvertFrom-Json
     }
     It 'returns role / ring / tags of a registered host' {
         $e = Get-HostEntry -Hosts $hosts -HostName 'LEND-01'
@@ -124,7 +124,7 @@ Describe 'Installed package parsing' {
 
 Describe 'New-UpdateReport' {
     BeforeAll {
-        $script:sample = (Get-Content "$PSScriptRoot/../../../fleet/dashboard/sample/reports.json" -Raw | ConvertFrom-Json).reports[0]
+        $script:sample = (Get-Content "$PSScriptRoot/../../fleet/dashboard/sample/reports.json" -Raw | ConvertFrom-Json).reports[0]
     }
     It 'has the same keys, in the same order, as a dashboard sample report' {
         $r = New-UpdateReport -HostName 'PRV-01' -Entry $entry -AppliedSha $shaA -Now $now -Winget @() -Choco @()

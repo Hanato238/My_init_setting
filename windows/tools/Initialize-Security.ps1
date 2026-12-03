@@ -19,16 +19,19 @@ if (-not (Get-SecretVault -Name LocalStore -ErrorAction SilentlyContinue)) {
 }
 Set-SecretStoreConfiguration -Authentication None -Interaction None -Confirm:$false
 
-# 2. Locate the bws binary. It normally comes from the local Chocolatey package
-#    (packages\local\bws) and lands on PATH as a choco shim. Older setups that
-#    installed it with `cargo install` keep it under %USERPROFILE%\.cargo\bin,
-#    which is not on PATH until the shell is reopened - fall back to that.
+# 2. Locate the bws binary. Normally installed via winget (Bitwarden.BWS, linked in
+#    %LOCALAPPDATA%\Microsoft\WinGet\Links) or choco/cargo; fall back to known link
+#    folders so a freshly installed bws works without reopening the shell.
 if (-not (Get-Command bws -ErrorAction SilentlyContinue)) {
-    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
-    if (Test-Path (Join-Path $cargoBin 'bws.exe')) {
-        $env:PATH = "$cargoBin;$env:PATH"
+    $fallbackDirs = @(
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'),
+        (Join-Path $env:USERPROFILE '.cargo\bin')
+    )
+    $foundDir = $fallbackDirs | Where-Object { Test-Path (Join-Path $_ 'bws.exe') } | Select-Object -First 1
+    if ($foundDir) {
+        $env:PATH = "$foundDir;$env:PATH"
     } else {
-        Write-Error "bws not found. Run Start-Setup.ps1 -IncludeLocalApps first (installs the bws package)."
+        Write-Error "bws not found. Install Bitwarden.BWS via winget (or run Setup.cmd) first."
         return
     }
 }

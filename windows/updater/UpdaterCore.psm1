@@ -55,6 +55,33 @@ function Get-TailnetName([string]$Role) {
     return 'own'
 }
 
+# private uses interactive browser login; remote / lending join unattended with an auth key from bws / env.
+function Get-TailscaleLoginMode([string]$Role) {
+    if (-not $Role) { throw 'Role is required.' }
+    if ($Role -eq 'private') { return 'interactive' }
+    if ($Role -in 'remote', 'lending') { return 'unattended-authkey' }
+    throw "Unknown role '$Role'"
+}
+
+function Get-TailscaleAuthKeyEnvName([string]$Role) {
+    if ((Get-TailscaleLoginMode $Role) -eq 'interactive') { return $null }
+    return "TAILSCALE_AUTHKEY_$($Role.ToUpperInvariant())"
+}
+
+function Get-TailscaleUpArgs {
+    param(
+        [Parameter(Mandatory)][string]$Role,
+        [string]$AuthKeyFile = ''
+    )
+    if ((Get-TailscaleLoginMode $Role) -eq 'interactive') {
+        return , @('up')
+    }
+    if ([string]::IsNullOrWhiteSpace($AuthKeyFile)) {
+        throw "AuthKeyFile is required for role '$Role'."
+    }
+    return , @('up', '--unattended', "--auth-key=file:$AuthKeyFile")
+}
+
 # --- Apply decision ---
 # Apply when forced, when the ring moved to a new commit, when the host's role / ring /
 # tags changed in hosts.json (hosts.json lives on main, so a release host's ring SHA
@@ -150,6 +177,122 @@ function ConvertFrom-ChocoList([string[]]$Lines) {
         }
     }
     return , $list
+}
+
+# `npm ls -g --depth=0 --json` JSON -> @(@{ id; version }).
+function ConvertFrom-NpmList([string]$Json) {
+    $list = @()
+    if (-not $Json) { return , $list }
+    try { $data = $Json | ConvertFrom-Json } catch { return , $list }
+    if ($null -eq $data -or $null -eq $data.dependencies) { return , $list }
+    foreach ($p in $data.dependencies.PSObject.Properties) {
+        $ver = if ($p.Value -and $p.Value.version) { [string]$p.Value.version } else { '' }
+        $list += [ordered]@{ id = [string]$p.Name; version = $ver }
+    }
+    return , $list
+}
+
+# `uv tool list` lines ("name v1.2.3") -> @(@{ id; version }).
+function ConvertFrom-UvToolList([string[]]$Lines) {
+    $list = @()
+    foreach ($line in @($Lines)) {
+        if ($line -match '^([^\s-]\S*)\s+v(\S+)') {
+            $list += [ordered]@{ id = $Matches[1]; version = $Matches[2].Trim() }
+        }
+    }
+    return , $list
+}
+
+# `cargo install --list` lines ("name v1.2.3:") -> @(@{ id; version }).
+function ConvertFrom-CargoInstallList([string[]]$Lines) {
+    $list = @()
+    foreach ($line in @($Lines)) {
+        if ($line -match '^([^\s]\S*)\s+v([^\s:]+):') {
+            $list += [ordered]@{ id = $Matches[1]; version = $Matches[2].Trim() }
+        }
+    }
+    return , $list
+}
+
+# Merges fleet/packages/{base,<Role>,tags/<tag>}.json using the same union order as Install-Apps.ps1.
+function Get-ExpectedPackages {
+    param(
+        [Parameter(Mandatory)][string]$PackagesDir,
+        [Parameter(Mandatory)][string]$Role,
+        [string[]]$Tags = @()
+    )
+    $keys  = 'winget', 'wingetUser', 'choco', 'local', 'npm', 'uv', 'cargo'
+    $files = @((Join-Path $PackagesDir 'base.json'), (Join-Path $PackagesDir "$Role.json"))
+    foreach ($tag in @($Tags | Where-Object { $_ })) { $files += Join-Path $PackagesDir "tags\$tag.json" }
+
+    $merged = [ordered]@{}
+    foreach ($k in $keys) { $merged[$k] = @() }
+    foreach ($file in $files) {
+        if (-not (Test-Path -LiteralPath $file)) { throw "Package list not found: $file" }
+        $json = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($k in $keys) {
+            if ($null -eq $json.$k) { continue }
+            foreach ($id in @($json.$k | Where-Object { $_ })) {
+                if ($id -notin $merged[$k]) { $merged[$k] += [string]$id }
+            }
+        }
+    }
+    return $merged
+}
+
+# Matches expected packages against installed inventories (winget, choco, npm, uv, cargo).
+function Get-AppInstallStatus {
+    param(
+        [Parameter(Mandatory)]$Expected,
+        [Parameter(Mandatory)]$Installed,
+        $ToolAvailable = @{}
+    )
+    $bucketOf = @{
+        winget     = 'winget'
+        wingetUser = 'winget'
+        choco      = 'choco'
+        local      = 'choco'
+        npm        = 'npm'
+        uv         = 'uv'
+        cargo      = 'cargo'
+    }
+    $lookup = @{}
+    foreach ($bucket in 'winget', 'choco', 'npm', 'uv', 'cargo') {
+        $map = @{}
+        foreach ($pkg in @($Installed[$bucket])) {
+            if ($pkg -and $pkg.id) { $map[([string]$pkg.id).ToLowerInvariant()] = [string]$pkg.version }
+        }
+        $lookup[$bucket] = $map
+    }
+
+    $items = New-Object System.Collections.ArrayList
+    $installedCount = 0
+    foreach ($mgr in 'winget', 'wingetUser', 'choco', 'local', 'npm', 'uv', 'cargo') {
+        $bucket = $bucketOf[$mgr]
+        $map = $lookup[$bucket]
+        $hasTool = -not ($ToolAvailable -and $ToolAvailable.Contains($bucket) -and -not $ToolAvailable[$bucket])
+        foreach ($id in @($Expected[$mgr] | Where-Object { $_ })) {
+            $key = ([string]$id).ToLowerInvariant()
+            $isInstalled = $map.ContainsKey($key)
+            $ver = if ($isInstalled) { $map[$key] } else { '' }
+            $note = if (-not $isInstalled -and -not $hasTool) { "$bucket 未導入" } else { '' }
+            if ($isInstalled) { $installedCount++ }
+            [void]$items.Add([ordered]@{
+                Manager   = $mgr
+                Id        = [string]$id
+                Installed = $isInstalled
+                Version   = $ver
+                Note      = $note
+            })
+        }
+    }
+    $total = $items.Count
+    return @{
+        Items     = @($items)
+        Installed = $installedCount
+        Total     = $total
+        Missing   = $total - $installedCount
+    }
 }
 
 # --- Report ---
@@ -381,6 +524,8 @@ function Get-SetupStatus {
 }
 
 Export-ModuleMember -Function Get-FleetUrl, Get-ZipRootName, Test-CommitSha, Get-HostEntry, Get-TailnetName,
+    Get-TailscaleLoginMode, Get-TailscaleAuthKeyEnvName, Get-TailscaleUpArgs,
     Test-ApplyNeeded, ConvertTo-DateTimeOrNull, Format-IsoTime, Read-UpdaterState, Save-UpdaterState, Write-Utf8File,
-    ConvertFrom-WingetExport, ConvertFrom-ChocoList, New-UpdateReport, New-Failure, ConvertTo-ReportJson,
+    ConvertFrom-WingetExport, ConvertFrom-ChocoList, ConvertFrom-NpmList, ConvertFrom-UvToolList, ConvertFrom-CargoInstallList,
+    Get-ExpectedPackages, Get-AppInstallStatus, New-UpdateReport, New-Failure, ConvertTo-ReportJson,
     Save-ReportToOutbox, Submit-UpdateReport, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock, Get-SetupStatus

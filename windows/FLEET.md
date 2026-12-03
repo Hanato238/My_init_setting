@@ -61,7 +61,7 @@
 
 ### 導入（USB 1本、既存 Windows を利用）
 - 人の操作は3つ: ①OOBE で管理用ローカル管理者を作成 ②USB の `Setup.cmd` をダブルクリック→UAC ③hosts.json の未使用ホスト名を番号で選択。以降自動（ホスト名変更・Tailscale・WAU・タスク登録・初回適用）。USB AutoRun は不可。
-- Tailscale 参加: ホスト名のロールで分岐。lending は USB 上の lending Tailnet 認証キーで無人参加（キーは Git に置かない、紛失時は無効化）。private / remote は自分の Tailnet にブラウザログイン。
+- Tailscale 参加: ホスト名のロールで分岐。private は自分の Tailnet にブラウザログイン（`tailscale up`）。remote / lending は Auth Key（`bws` に登録した `TAILSCALE_AUTHKEY_REMOTE` / `TAILSCALE_AUTHKEY_LENDING` を環境変数 → `LocalStore` → 画面入力の順で取得、キーは Git に置かない）で `tailscale up --unattended --auth-key=file:...` による無人参加。
 
 ### lending 固有
 - マシン段が固定名の標準ローカルユーザーを1つ作成（パスワードは貸出ごとに管理者が設定）。
@@ -101,7 +101,7 @@
 ## 決定の追記（フェーズ2・自動更新スクリプト）
 - 本体は `windows/updater/`。手順と確認方法は [updater/README.md](updater/README.md)。
   - `Invoke-MachineUpdate.ps1`（マシン段）、`Invoke-UserUpdate.ps1`（ユーザー段）、`Register-Updater.ps1`（タスク登録・`-Unregister`）
-  - 判断ロジック（適用要否・未登録判定・レポート組み立て・outbox）は `UpdaterCore.psm1` に分け、`tests/` の Pester で確かめる。
+  - 判断ロジック（適用要否・未登録判定・レポート組み立て・outbox）は `UpdaterCore.psm1` に分け、`windows/tests/` の Pester で確かめる。
 - GitHub の参照先（所有者・リポジトリ名）は `UpdaterCore.psm1` の1か所。API は未認証で、1回の実行で使うのはブランチ SHA の取得1回だけ。
 - 適用する条件は「ring の SHA が変わった」「hosts.json の role / ring / tags が変わった」「前回の全適用から24時間以上」のいずれか。
   hosts.json は main から読むので、release の端末では台帳の変更が ring の SHA に現れないため、台帳の変化も条件に入れた。
@@ -143,7 +143,7 @@
 - `Clear-DesktopTaskbar.ps1` は自己昇格をやめた（ユーザー段で UAC を出さないため。昇格すると別アカウントの HKCU を書く恐れもある）。管理者でないときは公開デスクトップ（`C:\Users\Public\Desktop`）だけ飛ばす。
 
 ## 決定の追記（Setup.cmd とセットアップの画面）
-- 初回セットアップと手動の更新の入口を、リポジトリ直下の `Setup.cmd`（ダブルクリック → UAC）で開く画面（`windows/updater/Show-SetupWindow.ps1`、WinForms）にした。
+- 初回セットアップと手動の更新の入口を、リポジトリ直下の `Setup.cmd`（ダブルクリック → UAC）で開く画面（`windows/ui/Show-SetupWindow.ps1`、WinForms）にした。
   コマンドの打ち間違い（存在しないオプションは無視されて別の動きになる）と、「動いているのか弾かれたのか」が分からない問題を避けるため。
 - 画面は入口と表示だけで、処理は既存のスクリプト（`Register-Updater.ps1 -RunNow`、`Invoke-MachineUpdate.ps1 -DryRun`、`Setup-Wsl.ps1`、`tailscale up` など）を子プロセスで呼ぶ。
   子の出力は一時ファイルに書かせ、1秒ごとのタイマーで読む（PS 5.1 で別スレッドのイベントを扱わないため）。「2」の実行中は、マシン段のログも同じ欄に流す。

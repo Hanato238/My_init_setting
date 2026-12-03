@@ -1,22 +1,25 @@
 {
   "winget": [
     "Google.CloudSDK",
-    "MSYS2.MSYS2",
     "GitHub.cli",
     "Microsoft.WSL.PreRelease",
-    "Canonical.Ubuntu.2404",
     "Docker.DockerDesktop",
-    "Docker.DockerCLI",
     "Docker.sbx",
     "Google.AntigravityCLI",
     "Rustlang.Rustup",
-    "Microsoft.WindowsSDK",
+    "Microsoft.WindowsSDK.10.0.26100",
     "Amazon.AWSCLI",
+    "Microsoft.PowerToys"
+  ],
+  "wingetUser": [
+    "Anthropic.ClaudeCode",
+    "MSYS2.MSYS2",
+    "Canonical.Ubuntu.2404",
+    "Docker.DockerCLI",
     "Bitwarden.CLI",
-    "Microsoft.PowerToys",
+    "Bitwarden.BWS",
     "Microsoft.Sysinternals.BGInfo"
   ],
-  "wingetUser": [],
   "choco": [
     "python39",
     "python310",
@@ -26,7 +29,6 @@
   ],
   "local": [],
   "npm": [
-    "@anthropic-ai/claude-code",
     "@anthropic-ai/sdk",
     "@google/clasp",
     "@googleworkspace/cli",

@@ -48,7 +48,7 @@ bash wsl-setup/setup.sh mount-workspace <path>  # (任意) Windows側workspace�
 |------------|------|
 | `apps` | `wsl-setup/install_apps.sh` |
 | `workspace` | `wsl-setup/set_workspace.sh` |
-| `mount-workspace` | `wsl-setup/mount_workspace.sh`（引数: Windows側workspaceのWSLパス。通常は`windows/settings/Set-WslWorkspaceMount.ps1`経由） |
+| `mount-workspace` | `wsl-setup/mount_workspace.sh`（引数: Windows側workspaceのWSLパス。通常は`windows/tools/Set-WslWorkspaceMount.ps1`経由） |
 | `aliases` | `wsl-setup/set_aliases.sh` |
 | `security` | `wsl-setup/initialize_security.sh` |
 | `mcp` | `wsl-setup/set_mcp_servers.sh` |
@@ -108,11 +108,11 @@ claude --version && agy --version && gh --version && docker --version
 **同一のディレクトリ**として扱えるようにする。`/etc/fstab`に永続化するため、`wsl --shutdown`や
 再起動後も（WSL起動時に自動で）再マウントされる。
 
-通常は手動で叩くのではなく、Windows側の`windows/settings/Set-WslWorkspaceMount.ps1`から
+通常は手動で叩くのではなく、Windows側の`windows/tools/Set-WslWorkspaceMount.ps1`から
 （Windowsパスの変換を済ませた上で）呼び出す:
 
 ```powershell
-.\windows\settings\Set-WslWorkspaceMount.ps1
+.\windows\tools\Set-WslWorkspaceMount.ps1
 ```
 
 WSL側で直接叩く場合は、マウントしたいWindowsパスのWSL表記を明示する:

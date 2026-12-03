@@ -13,7 +13,7 @@
 $OutputEncoding = [System.Text.Encoding]::Unicode
 [Console]::OutputEncoding = [System.Text.Encoding]::Unicode
 
-# PSScriptRoot = windows\installer\ -> repo root is 2 levels up
+# PSScriptRoot = windows\tools\ -> repo root is 2 levels up
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 
 # Convert Windows path to WSL-accessible path (e.g. /mnt/c/Users/...)

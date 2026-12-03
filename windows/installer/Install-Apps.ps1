@@ -205,6 +205,10 @@ if ($activeManagers -contains 'wingetUser') {
             } else {
                 Write-Host "Installing $pkg..." -ForegroundColor Cyan
                 winget install -e --id $pkg --scope user --accept-package-agreements --accept-source-agreements
+                if ($LASTEXITCODE -eq -1978335216) {
+                    # Manifest does not declare Scope: user (e.g. msix or single-installer inno); retry without --scope.
+                    winget install -e --id $pkg --accept-package-agreements --accept-source-agreements
+                }
             }
         }
         Write-Host "$wingetUserAction per-user apps via Winget has been finished"
@@ -213,14 +217,24 @@ if ($activeManagers -contains 'wingetUser') {
     Write-Host "Skipping per-user winget apps ($(Get-SkipReason 'wingetUser'))." -ForegroundColor DarkGray
 }
 
-# Refresh PATH and nvm env vars so subsequent commands can find nvm/choco
-if (-not $DryRun) {
+# Refresh PATH and nvm env vars so subsequent commands can find nvm/npm/choco
+function Update-SessionPath {
     $machinePath = [System.Environment]::GetEnvironmentVariable("PATH", "Machine")
     $userPath    = [System.Environment]::GetEnvironmentVariable("PATH", "User")
     $env:PATH    = "$machinePath;$userPath"
     foreach ($var in @("NVM_HOME", "NVM_SYMLINK")) {
-        $val = [System.Environment]::GetEnvironmentVariable($var, "Machine")
+        $val = [System.Environment]::GetEnvironmentVariable($var, "User")
+        if (-not $val) { $val = [System.Environment]::GetEnvironmentVariable($var, "Machine") }
         if ($val) { [System.Environment]::SetEnvironmentVariable($var, $val, "Process") }
+    }
+    # NVM for Windows v2 installs per-user into %LOCALAPPDATA%\Author Software\nvm (with shims/).
+    foreach ($nvmDir in @(
+        (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\shims'),
+        (Join-Path $env:LOCALAPPDATA 'Author Software\nvm')
+    )) {
+        if ((Test-Path $nvmDir) -and ($env:PATH -notlike "*$nvmDir*")) {
+            $env:PATH = "$nvmDir;$env:PATH"
+        }
     }
     # rustup (Rustlang.Rustup) drops cargo here but only adds it to PATH for new shells.
     $cargoBin = "$env:USERPROFILE\.cargo\bin"
@@ -228,6 +242,7 @@ if (-not $DryRun) {
         $env:PATH = "$env:PATH;$cargoBin"
     }
 }
+if (-not $DryRun) { Update-SessionPath }
 
 # --- Chocolatey ---
 $chocoAction = if ($Update) { "Upgrading" } else { "Installing" }
@@ -301,23 +316,33 @@ if ($activeManagers -contains 'choco') {
 # Not tied to a specific package manager, so it only runs on a full (no -Only) run.
 # Installed with -Scope CurrentUser, so it belongs to the User scope.
 if ($Only.Count -eq 0 -and $Scope -ne 'Machine') {
+    $psModules = @('Microsoft.PowerShell.SecretManagement', 'Microsoft.PowerShell.SecretStore')
     Write-Host "$(if ($Update) { 'Updating' } else { 'Installing' }) PowerShell modules..." -ForegroundColor Cyan
     if ($DryRun) {
-        if ($Update) {
-            Write-Host "[DRY RUN] Update-Module Microsoft.PowerShell.SecretManagement" -ForegroundColor Yellow
-            Write-Host "[DRY RUN] Update-Module Microsoft.PowerShell.SecretStore" -ForegroundColor Yellow
-        } else {
-            Write-Host "[DRY RUN] Install-Module Microsoft.PowerShell.SecretManagement" -ForegroundColor Yellow
-            Write-Host "[DRY RUN] Install-Module Microsoft.PowerShell.SecretStore" -ForegroundColor Yellow
-            Write-Host "[DRY RUN] Register-SecretVault -Name LocalStore" -ForegroundColor Yellow
+        foreach ($mod in $psModules) {
+            $verb = if ($Update) { 'Update-Module' } else { 'Install-Module' }
+            Write-Host "[DRY RUN] $verb $mod" -ForegroundColor Yellow
         }
-    } elseif ($Update) {
-        Update-Module Microsoft.PowerShell.SecretManagement -Force
-        Update-Module Microsoft.PowerShell.SecretStore -Force
+        if (-not $Update) { Write-Host "[DRY RUN] Register-SecretVault -Name LocalStore" -ForegroundColor Yellow }
     } else {
-        Install-Module Microsoft.PowerShell.SecretManagement -Scope CurrentUser -Force
-        Install-Module Microsoft.PowerShell.SecretStore -Scope CurrentUser -Force
-        Register-SecretVault -Name LocalStore -ModuleName Microsoft.PowerShell.SecretStore -DefaultVault
+        # Bootstrap NuGet provider non-interactively so -NonInteractive runs never fail on ShouldContinue.
+        if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue | Where-Object { $_.Version -ge [version]'2.8.5.201' })) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+        }
+        foreach ($mod in $psModules) {
+            $installed = Get-Module -ListAvailable -Name $mod | Sort-Object Version -Descending | Select-Object -First 1
+            if (-not $installed) {
+                Install-Module $mod -Scope CurrentUser -Force
+            } elseif ($Update) {
+                $latest = Find-Module -Name $mod -ErrorAction SilentlyContinue
+                if ($latest -and ([version]$latest.Version -gt $installed.Version)) {
+                    Update-Module $mod -Force
+                }
+            }
+        }
+        if (-not (Get-SecretVault -Name LocalStore -ErrorAction SilentlyContinue)) {
+            Register-SecretVault -Name LocalStore -ModuleName Microsoft.PowerShell.SecretStore -DefaultVault
+        }
     }
 } else {
     $reason = if ($Only.Count -gt 0) { 'only runs on a full, non -Only run' } else { "not in -Scope $Scope" }
@@ -330,18 +355,20 @@ if ($activeManagers -contains 'npm') {
     Write-Host "$(if ($Update) { 'Restoring' } else { 'Installing' }) Node.js $nodeVersion via nvm..." -ForegroundColor Cyan
     # -Update still installs Node when it is missing: a new PC set up only by the
     # auto-update scripts never ran the first (non -Update) install.
+    $hasNvm  = [bool](Get-Command nvm -ErrorAction SilentlyContinue)
     $hasNode = $false
-    if ($Update -and (Get-Command nvm -ErrorAction SilentlyContinue)) {
-        $hasNode = [bool](nvm list 2>$null | Where-Object { $_ -match "(^|\s)$nodeVersion\.\d+\.\d+" })
+    if ($hasNvm) {
+        $hasNode = [bool](nvm list 2>$null | Where-Object { $_ -match "(^|\s|v)$nodeVersion\.\d+\.\d+" })
     }
     if ($DryRun) {
         if (-not $hasNode) { Write-Host "[DRY RUN] nvm install $nodeVersion" -ForegroundColor Yellow }
         Write-Host "[DRY RUN] nvm use $nodeVersion" -ForegroundColor Yellow
-    } else {
+    } elseif ($hasNvm) {
         if (-not $hasNode) { nvm install $nodeVersion }
         nvm use $nodeVersion
-        $env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";" +
-                    [System.Environment]::GetEnvironmentVariable("PATH", "User")
+        Update-SessionPath
+    } else {
+        Write-Warning "nvm not found on PATH; skipping Node.js $nodeVersion setup via nvm."
     }
 
     # --- npm global packages ---
@@ -353,8 +380,20 @@ if ($activeManagers -contains 'npm') {
         Write-Host "$npmAction global npm packages..." -ForegroundColor Cyan
         if ($DryRun) {
             $npmPackages | ForEach-Object { Write-Host "[DRY RUN] npm install -g $_" -ForegroundColor Yellow }
+        } elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+            Write-Error "npm not found on PATH; cannot install global npm packages."
         } else {
-            npm install -g @npmPackages
+            foreach ($pkg in $npmPackages) {
+                Write-Host "$npmAction $pkg..." -ForegroundColor Cyan
+                npm install -g $pkg
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Error "npm install -g $pkg failed with exit code $LASTEXITCODE."
+                }
+            }
+            # NVM for Windows v2 shim mode: refresh global CLI shims when supported.
+            if (Get-Command nvm -ErrorAction SilentlyContinue) {
+                nvm reshim 2>$null | Out-Null
+            }
         }
     }
 } else {
@@ -376,6 +415,11 @@ if ($activeManagers -contains 'uv') {
             }
             uv tool install $pkg
             if ($Update) { uv tool upgrade $pkg }
+        }
+        if (-not $DryRun -and (Get-Command uv -ErrorAction SilentlyContinue)) {
+            $uvBin = Join-Path $env:USERPROFILE '.local\bin'
+            $userPath = [System.Environment]::GetEnvironmentVariable('PATH', 'User')
+            if ($userPath -notlike "*$uvBin*") { uv tool update-shell 2>$null | Out-Null }
         }
     }
 } else {

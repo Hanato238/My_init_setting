@@ -9,9 +9,9 @@
 | `Invoke-MachineUpdate.ps1` | マシン段。SYSTEM で起動の5分後と6時間ごと。全ロール |
 | `Invoke-UserUpdate.ps1` | ユーザー段。ログオン時に本人の権限で。private / remote のみ（lending では何もしない） |
 | `Register-Updater.ps1` | 2つのタスクの登録（冪等）と `-Unregister`。`-RunNow` で両方の段を今すぐ流す（新しい PC の初回セットアップの入口） |
-| `Show-SetupWindow.ps1` | セットアップの画面。リポジトリ直下の `Setup.cmd` から開く。状態の表示と、上の各スクリプトを呼ぶボタンだけ |
+| `../ui/Show-SetupWindow.ps1` | セットアップの画面。リポジトリ直下の `Setup.cmd` から開く。状態の表示と、上の各スクリプトを呼ぶボタンだけ |
 | `UpdaterCore.psm1` | 判断ロジック（適用要否・未登録判定・レポート・outbox・ログ・ロック）。Windows に依存しない |
-| `tests/` | `UpdaterCore.psm1` の Pester テスト（画面の状態表示 `Get-SetupStatus` も含む） |
+| `../tests/` | `UpdaterCore.psm1` / `Set-Aliases.ps1` などの Pester テスト（画面の状態表示 `Get-SetupStatus` も含む） |
 
 ## 動き
 
@@ -55,10 +55,13 @@ Git でこのリポジトリを clone 済み（無ければ main の zip を展�
 | 1. 確認（何も変えない） | `Invoke-MachineUpdate.ps1 -DryRun` | 次に。結果の行が緑なら進む |
 | 2. セットアップ／今すぐ更新 | `Register-Updater.ps1 -RunNow`（実行中はマシン段のログも流れる） | 初回は1時間ほど。終わったら再起動 |
 | 3. WSL（再起動の後） | `Setup-Wsl.ps1` を別の窓で | 再起動の後。Ubuntu のユーザー名とパスワードはその窓で入力 |
-| 4. Tailscale にログイン | `tailscale up` を別の窓で | ブラウザでログイン |
-| デスクトップ整理・workspace | `Start-Setup.ps1 -WindowsSettings -Workspace` | ユーザー段の初回が流れなかった PC だけ（下記） |
+| bws 秘密情報同期 | `Initialize-Security.ps1` を別の窓で | remote の Tailscale 参加前、または API キー同期時（lending は不要） |
+| 4. Tailscale にログイン | private はブラウザ（`tailscale up`）、remote / lending は Auth Key（`TAILSCALE_AUTHKEY_REMOTE` / `TAILSCALE_AUTHKEY_LENDING`：環境変数 → `LocalStore` → 画面入力）で `--unattended` 参加 | アプリ導入後（remote は bws 同期後） |
+| デスクトップ整理・workspace | `Start-Setup.ps1 -WindowsSettings -Workspace`（ショートカット全削除・黒単色壁紙・BGInfo 適用＆自動起動・workspace 作成） | ユーザー段の初回が流れなかった PC、または壁紙・BGInfo を再適用したいとき |
+| アプリ再確認 | `winget` / `choco` / `npm` / `uv` / `cargo` の導入状況を再取得 | 左欄のアプリ一覧を更新したいとき |
 | ログのフォルダを開く | `C:\ProgramData\PCManagement\logs` | 失敗したとき |
 
+- 画面下部には「セットアップ・ログ」タブ（左欄に全対象アプリの導入状況 `済`/`未`・バージョン、右欄に実行ログ）と「ボタンの説明・手順」タブがあり、各ボタンへのマウスオーバーでも 1 行説明が表示される。
 - 台帳に未登録なら、状態の1行目が赤くなり、「2」は押せない。
 - マシン段が動いている間（タスクでも手で始めたものでも）は「マシン段が実行中」と出て、「最新にする」と「2」は押せない。
 - 終わると、終了コードとログの `failures=N` から、緑（完了）か赤（失敗）の一行が出る。赤なら、ログの `FAILED` の行を見る。
@@ -89,7 +92,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 | 作業 | コマンド | 段に入れていない理由 |
 |-----|---------|------------------|
 | 再起動 | — | WSL と Windows の機能の有効化に要る。自動では再起動しない |
-| WSL の Ubuntu | `.\windows\installer\Setup-Wsl.ps1`（再起動の後） | Ubuntu の初回起動でユーザー名とパスワードを対話で決めるため |
+| WSL の Ubuntu | `.\windows\tools\Setup-Wsl.ps1`（再起動の後） | Ubuntu の初回起動でユーザー名とパスワードを対話で決めるため |
 | Tailscale | `tailscale up` | ブラウザでのログインが要るため |
 | API キー | `.\windows\Start-Setup.ps1 -SyncSecrets -IncludeLocalApps` | bws のトークンを毎回手で渡す設計のため（FLEET.md） |
 
@@ -185,5 +188,5 @@ Remove-Item C:\ProgramData\PCManagement -Recurse -Force
 ## テスト（Linux / Windows どちらでも）
 
 ```powershell
-Invoke-Pester -Path windows/updater/tests   # Pester 5
+Invoke-Pester -Path windows/tests   # Pester 5
 ```
