@@ -4,7 +4,8 @@
 #   .\Set-OrcaClient.ps1 -HostName desktop-d55166g
 #
 # What it does:
-#   1. ~/.ssh/config: put `Include orca-containers.conf` at the top and add a `Host winhost` entry.
+#   1. ~/.ssh/config: put `Include orca-containers.conf` at the top and ensure `Host remote` points to
+#      the specified remote PC (migrating any legacy `Host winhost` block to `Host remote`).
 #      Entries from the Include come first, so older hand-written container entries are harmless (delete them later).
 #   2. Install %LOCALAPPDATA%\orca-ssh\sync.ps1, which pulls the host's ~/.ssh/orca-containers.conf
 #      (written by `llm` on the host) into ~/.ssh/orca-containers.conf. On failure it keeps the previous copy.
@@ -31,16 +32,28 @@ $orig = $text
 if ($text -notmatch '(?m)^Include[ \t]+orca-containers\.conf[ \t]*\r?$') {
     $text = "Include orca-containers.conf`n`n" + $text
 }
-if ($text -notmatch '(?m)^Host[ \t]+winhost[ \t]*\r?$') {
+
+$remoteBlock = (@(
+    'Host remote'
+    "    HostName $HostName"
+    "    User $HostUser"
+    "    IdentityFile $IdentityFile"
+    ''
+) -join "`n")
+
+$winhostPattern = '(?im)^Host[ \t]+winhost[ \t]*\r?\n(?:[ \t]+\S.*(?:\r?\n|$))*(?:[ \t]*\r?\n)*'
+$remotePattern  = '(?im)^Host[ \t]+remote[ \t]*\r?\n(?:[ \t]+\S.*(?:\r?\n|$))*(?:[ \t]*\r?\n)*'
+
+if ($text -match $remotePattern) {
+    $text = [regex]::Replace($text, $winhostPattern, '')
+    $text = [regex]::Replace($text, $remotePattern, ($remoteBlock + "`n"), 1)
+} elseif ($text -match $winhostPattern) {
+    $text = [regex]::Replace($text, $winhostPattern, ($remoteBlock + "`n"), 1)
+} else {
     $sep  = if (-not $text.EndsWith("`n")) { "`n`n" } else { "`n" }
-    $text = $text + $sep + (@(
-        'Host winhost'
-        "    HostName $HostName"
-        "    User $HostUser"
-        "    IdentityFile $IdentityFile"
-        ''
-    ) -join "`n")
+    $text = $text + $sep + $remoteBlock
 }
+$text = $text.TrimEnd("`r", "`n") + "`n"
 if ($text -ne $orig) {
     if (Test-Path $config) { Copy-Item $config "$config.bak-$(Get-Date -Format yyyyMMdd-HHmmss)" }
     [IO.File]::WriteAllText($config, $text, $utf8NoBom)
@@ -58,10 +71,12 @@ $syncBody = @'
 # Keeps the previous copy when the host cannot be reached.
 $dest = "$HOME\.ssh\orca-containers.conf"
 $log  = "$PSScriptRoot\sync.log"
-$out  = & ssh -o BatchMode=yes -o ConnectTimeout=10 winhost 'type %USERPROFILE%\.ssh\orca-containers.conf' 2>&1
+$out  = & ssh -o BatchMode=yes -o ConnectTimeout=10 remote 'type %USERPROFILE%\.ssh\orca-containers.conf' 2>&1
 $code = $LASTEXITCODE
 $text = ($out | ForEach-Object { "$_" }) -join "`n"
 if ($code -eq 0 -and $text -match '(?m)^Host ') {
+    # Normalize legacy ProxyJump winhost -> remote until the remote host re-runs llm.
+    $text = $text -replace '(?m)^([ \t]+ProxyJump[ \t]+)winhost[ \t]*$', '${1}remote'
     $tmp = "$dest.tmp"
     [IO.File]::WriteAllText($tmp, $text + "`n", (New-Object Text.UTF8Encoding $false))
     Move-Item $tmp $dest -Force

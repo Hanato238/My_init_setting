@@ -553,7 +553,7 @@ function Get-TailscaleAuthKey([string]$EnvName, [string]$Role, [string]$Tailnet)
 function Show-OrcaClientDialog {
     param(
         [string]$Title = 'リモート SSH 設定（private → remote コンテナ）',
-        [string]$Note  = "リモート機の devcontainer に接続するための ~/.ssh/config（Host winhost＋orca-containers.conf 自動同期）を設定します。`r`n前提: Tailscale 接続済み、公開鍵をリモート機の administrators_authorized_keys に登録済みであること。"
+        [string]$Note  = "リモート機の devcontainer に接続するための ~/.ssh/config（Host remote＋orca-containers.conf 自動同期）を設定します。`r`n既存の Host winhost がある場合は Host remote へ移行・上書きします。"
     )
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title
@@ -832,8 +832,8 @@ New-Button -Key 'sshKey' -Text 'リモートSSH鍵登録（private）' `
 
 New-Button -Key 'ssh' -Text 'リモートSSH設定（private）' `
     -When 'private PC から remote 機のコンテナへ接続したいとき（Tailscale・SSH鍵登録後に1回）' `
-    -Summary 'Set-OrcaClient.ps1 で ~/.ssh/config（Host winhost）とコンテナ一覧の自動同期を設定します' `
-    -Detail '~/.ssh/config に Include orca-containers.conf と Host winhost を追加し、リモート機で llm が生成するコンテナ接続先をログオン時・6時間ごとに自動同期するタスクを登録します。' `
+    -Summary 'Set-OrcaClient.ps1 で ~/.ssh/config（Host remote）とコンテナ一覧の自動同期を設定します' `
+    -Detail '~/.ssh/config に Include orca-containers.conf と Host remote を設定（既存の Host winhost も移行・更新）し、リモート機で llm が生成するコンテナ接続先をログオン時・6時間ごとに自動同期するタスクを登録します。' `
     -OnClick {
     $cfg = Show-OrcaClientDialog
     if (-not $cfg) { Add-Log 'リモート SSH 設定をキャンセルしました。' 'warn'; return }

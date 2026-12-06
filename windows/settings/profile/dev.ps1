@@ -102,7 +102,7 @@ function Initialize-DevcontainerSsh {
 
 function Export-OrcaClientSshConfig {
     # Write ~/.ssh/orca-containers.conf for other PCs that reach the containers through this host
-    # (Orca's jump host). Each client pulls it with `ssh winhost` (Set-OrcaClient.ps1) and Includes it.
+    # (Orca's jump host). Each client pulls it with `ssh remote` (Set-OrcaClient.ps1) and Includes it.
     # Source: the `Host <alias>` entries Initialize-DevcontainerSsh keeps in ~/.ssh/config
     # (HostName 127.0.0.1, User node, Port N). The file holds host names and ports, so keep it out of git.
     $config = "$HOME\.ssh\config"
@@ -127,7 +127,7 @@ function Export-OrcaClientSshConfig {
             '    HostName 127.0.0.1'
             "    Port $($h.Port)"
             '    User node'
-            '    ProxyJump winhost'
+            '    ProxyJump remote'
             '    PreferredAuthentications none,password'
             '    StrictHostKeyChecking no'
             '    UserKnownHostsFile NUL'
