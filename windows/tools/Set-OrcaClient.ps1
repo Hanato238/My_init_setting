@@ -4,12 +4,13 @@
 #   .\Set-OrcaClient.ps1 -HostName desktop-d55166g
 #
 # What it does:
-#   1. ~/.ssh/config: put `Include orca-containers.conf` at the top and ensure `Host remote` points to
-#      the specified remote PC (migrating any legacy `Host winhost` block to `Host remote`).
+#   1. Resolve HostName to its Tailscale IPv4 (100.x.y.z) via `tailscale ip -4` unless an IP is given.
+#   2. ~/.ssh/config: put `Include orca-containers.conf` at the top and ensure `Host remote` points to
+#      that Tailnet IP (migrating any legacy `Host winhost` block to `Host remote`).
 #      Entries from the Include come first, so older hand-written container entries are harmless (delete them later).
-#   2. Install %LOCALAPPDATA%\orca-ssh\sync.ps1, which pulls the host's ~/.ssh/orca-containers.conf
-#      (written by `llm` on the host) into ~/.ssh/orca-containers.conf. On failure it keeps the previous copy.
-#   3. Register a scheduled task that runs the sync at logon and every 6 hours, then run it once.
+#   3. Install %LOCALAPPDATA%\orca-ssh\sync.ps1, which pulls the host's ~/.ssh/orca-containers.conf
+#      (written by `llm` on the host with `ProxyJump remote`) into ~/.ssh/orca-containers.conf.
+#   4. Register a scheduled task that runs the sync at logon and every 6 hours, then run it once.
 #
 # Needs: this PC's public key in the host's administrators_authorized_keys, and ssh-agent holding the key
 # if it has a passphrase (the sync runs without a prompt).
@@ -21,6 +22,27 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $utf8NoBom = New-Object Text.UTF8Encoding $false
+
+function Resolve-TailscaleIp([string]$Target) {
+    $t = $Target.Trim()
+    if ($t -match '^\d{1,3}(\.\d{1,3}){3}$') { return $t }
+    $tsCmd = Get-Command tailscale -ErrorAction SilentlyContinue
+    $tsExe = if ($tsCmd) { $tsCmd.Source } else { Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
+    if (-not (Test-Path -LiteralPath $tsExe)) {
+        throw "tailscale.exe not found; cannot resolve Tailnet IP for '$t'. Pass a 100.x.y.z IP directly."
+    }
+    $resolved = (& $tsExe ip -4 $t 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $resolved -or $resolved.Trim() -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
+        throw "Could not resolve Tailscale IPv4 for '$t'. Check Tailscale status or pass a 100.x.y.z IP directly."
+    }
+    return $resolved.Trim()
+}
+
+$resolvedIp = Resolve-TailscaleIp $HostName
+if ($resolvedIp -ne $HostName.Trim()) {
+    Write-Host "Resolved '$HostName' -> Tailscale IP $resolvedIp" -ForegroundColor Cyan
+}
+$HostName = $resolvedIp
 
 # --- 1. ~/.ssh/config ----------------------------------------------------------
 $sshDir = "$HOME\.ssh"

@@ -28,6 +28,29 @@ function Resolve-HomePath([string]$Path) {
     return $Path
 }
 
+function Resolve-TailscaleIp([string]$Target) {
+    $t = $Target.Trim()
+    if ($t -match '^\d{1,3}(\.\d{1,3}){3}$') { return $t }
+    $tsCmd = Get-Command tailscale -ErrorAction SilentlyContinue
+    $tsExe = if ($tsCmd) { $tsCmd.Source } else { Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
+    if (-not (Test-Path -LiteralPath $tsExe)) {
+        if ($DryRun) { Write-Warning "tailscale.exe が見つからないため '$t' の IP 解決をスキップします。"; return $t }
+        throw "tailscale.exe が見つかりません。Tailscale を導入するか 100.x.y.z の IP を直接指定してください。"
+    }
+    $resolved = (& $tsExe ip -4 $t 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $resolved -or $resolved.Trim() -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
+        if ($DryRun) { Write-Warning "'$t' の Tailscale IPv4 を解決できませんでした（DryRun 続行）。"; return $t }
+        throw "'$t' の Tailscale IPv4 を解決できませんでした。Tailscale 接続状態を確認するか 100.x.y.z の IP を直接指定してください。"
+    }
+    return $resolved.Trim()
+}
+
+$resolvedIp = Resolve-TailscaleIp $HostName
+if ($resolvedIp -ne $HostName.Trim()) {
+    Write-Host "Tailscale IP 解決: $HostName -> $resolvedIp" -ForegroundColor Cyan
+}
+$HostName = $resolvedIp
+
 $keyPath = Resolve-HomePath $IdentityFile
 $pubPath = "$keyPath.pub"
 $sshDir  = Split-Path -Parent $keyPath

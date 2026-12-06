@@ -1174,11 +1174,11 @@ const SETUP_BUTTONS = [
   {
     key: 'ssh', label: 'リモートSSH設定（private）', tone: 't-ok', when: 'private PC から remote 機のコンテナへ接続したいとき',
     priv: '管理者（子プロセス）',
-    cmd: 'windows\\tools\\Set-OrcaClient.ps1 -HostName <remote> -HostUser <user> -IdentityFile ~/.ssh/id_ed25519',
+    cmd: 'windows\\tools\\Set-OrcaClient.ps1 -HostName <Tailnet IP> -HostUser <user> -IdentityFile ~/.ssh/id_ed25519',
     steps: [
-      'fleet/hosts.json の remote ホストを候補にしたダイアログで接続先ホスト・ユーザー名・秘密鍵を指定',
-      '~/.ssh/config 先頭に Include orca-containers.conf と Host remote を設定（既存の Host winhost も移行・更新、既存ファイルはバックアップ）',
-      '%LOCALAPPDATA%\\orca-ssh\\sync.ps1 を配置し、リモート機で llm が生成する ~/.ssh/orca-containers.conf を取得',
+      'tailscale status --json と fleet/hosts.json から remote 機の Tailnet IP（100.x.y.z）を候補表示し、ホスト名入力時も tailscale ip -4 で IPv4 へ自動解決',
+      '~/.ssh/config 先頭に Include orca-containers.conf と Host remote（HostName は Tailnet IP、既存の Host winhost も移行・更新、既存ファイルはバックアップ）を設定',
+      '%LOCALAPPDATA%\\orca-ssh\\sync.ps1 を配置し、リモート機で llm が生成する ~/.ssh/orca-containers.conf（ProxyJump remote）を取得',
       'ログオン時＋6 時間ごとのタスク「Orca SSH config sync」を登録して初回同期を実行',
     ],
     roles: 'private PC 向け（前提: Tailscale 接続済み・公開鍵をリモート機の administrators_authorized_keys に登録済み）',

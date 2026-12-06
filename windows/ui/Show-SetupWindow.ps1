@@ -550,10 +550,32 @@ function Get-TailscaleAuthKey([string]$EnvName, [string]$Role, [string]$Tailnet)
     return $null
 }
 
+function Get-TailscalePeerIpMap {
+    $map = @{}
+    $tsCmd = Get-Command tailscale -ErrorAction SilentlyContinue
+    $tsExe = if ($tsCmd) { $tsCmd.Source } else { Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
+    if (-not (Test-Path -LiteralPath $tsExe)) { return $map }
+    try {
+        $st = & $tsExe status --json 2>$null | Out-String | ConvertFrom-Json
+        if ($st.Self -and $st.Self.HostName -and $st.Self.TailscaleIPs) {
+            $map[$st.Self.HostName.ToLowerInvariant()] = [string]$st.Self.TailscaleIPs[0]
+        }
+        if ($st.Peer) {
+            foreach ($p in $st.Peer.PSObject.Properties) {
+                $v = $p.Value
+                if ($v -and $v.HostName -and $v.TailscaleIPs) {
+                    $map[$v.HostName.ToLowerInvariant()] = [string]$v.TailscaleIPs[0]
+                }
+            }
+        }
+    } catch { }
+    return $map
+}
+
 function Show-OrcaClientDialog {
     param(
         [string]$Title = 'リモート SSH 設定（private → remote コンテナ）',
-        [string]$Note  = "リモート機の devcontainer に接続するための ~/.ssh/config（Host remote＋orca-containers.conf 自動同期）を設定します。`r`n既存の Host winhost がある場合は Host remote へ移行・上書きします。"
+        [string]$Note  = "リモート機の Tailnet IP（100.x.y.z）で ~/.ssh/config の Host remote とコンテナ自動同期（ProxyJump remote）を設定します。`r`n既存の Host winhost がある場合は Host remote へ移行・上書きします。"
     )
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title
@@ -570,15 +592,19 @@ function Show-OrcaClientDialog {
     $noteLbl.Text = $Note
 
     $lblHost = New-Object System.Windows.Forms.Label
-    $lblHost.Text = '接続先ホスト (HostName):'
+    $lblHost.Text = '接続先 Tailnet IP:'
     $lblHost.Location = New-Object System.Drawing.Point(14, 76)
     $lblHost.Size = New-Object System.Drawing.Size(175, 24)
 
+    $tsMap = Get-TailscalePeerIpMap
     $cbHost = New-Object System.Windows.Forms.ComboBox
     $cbHost.Location = New-Object System.Drawing.Point(195, 73)
     $cbHost.Size = New-Object System.Drawing.Size(315, 26)
     $cbHost.DropDownStyle = 'DropDown'
-    foreach ($rh in $script:remoteHosts) { [void]$cbHost.Items.Add($rh) }
+    foreach ($rh in $script:remoteHosts) {
+        $label = if ($tsMap.ContainsKey($rh)) { "$($tsMap[$rh]) ($rh)" } else { $rh }
+        [void]$cbHost.Items.Add($label)
+    }
     if ($cbHost.Items.Count -gt 0) { $cbHost.SelectedIndex = 0 }
 
     $lblUser = New-Object System.Windows.Forms.Label
@@ -618,7 +644,7 @@ function Show-OrcaClientDialog {
     $dlg.Controls.AddRange(@($noteLbl, $lblHost, $cbHost, $lblUser, $tbUser, $lblKey, $tbKey, $ok, $cancel))
     try {
         if ($dlg.ShowDialog($form) -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
-        $h = $cbHost.Text.Trim()
+        $h = ($cbHost.Text.Trim() -replace '\s*\(.*\)$', '').Trim()
         if (-not $h) { return $null }
         $u = $tbUser.Text.Trim()
         if (-not $u) { $u = $env:USERNAME }
@@ -832,8 +858,8 @@ New-Button -Key 'sshKey' -Text 'リモートSSH鍵登録（private）' `
 
 New-Button -Key 'ssh' -Text 'リモートSSH設定（private）' `
     -When 'private PC から remote 機のコンテナへ接続したいとき（Tailscale・SSH鍵登録後に1回）' `
-    -Summary 'Set-OrcaClient.ps1 で ~/.ssh/config（Host remote）とコンテナ一覧の自動同期を設定します' `
-    -Detail '~/.ssh/config に Include orca-containers.conf と Host remote を設定（既存の Host winhost も移行・更新）し、リモート機で llm が生成するコンテナ接続先をログオン時・6時間ごとに自動同期するタスクを登録します。' `
+    -Summary 'Set-OrcaClient.ps1 で Tailnet IP の Host remote と ProxyJump remote の自動同期を設定します' `
+    -Detail '~/.ssh/config に Include orca-containers.conf と Host remote（HostName は Tailnet IP 100.x.y.z に自動解決、既存 Host winhost も移行）を設定し、リモート機のコンテナ接続先（ProxyJump remote）をログオン時・6時間ごとに自動同期するタスクを登録します。' `
     -OnClick {
     $cfg = Show-OrcaClientDialog
     if (-not $cfg) { Add-Log 'リモート SSH 設定をキャンセルしました。' 'warn'; return }
