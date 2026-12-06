@@ -58,7 +58,7 @@ Git でこのリポジトリを clone 済み（無ければ main の zip を展�
 | bws 秘密情報同期 | `Initialize-Security.ps1` を別の窓で | remote の Tailscale 参加前、または API キー同期時（lending は不要） |
 | 4. Tailscale にログイン | private はブラウザ（`tailscale up`）、remote / lending は Auth Key（`TAILSCALE_AUTHKEY_REMOTE` / `TAILSCALE_AUTHKEY_LENDING`：環境変数 → `LocalStore` → 画面入力）で `--unattended` 参加 | アプリ導入後（remote は bws 同期後） |
 | リモートSSH鍵登録（private） | `windows\tools\Register-RemoteSshKey.ps1` を別窓で（`~/.ssh/id_ed25519` 自動生成 → `remote` 機の `administrators_authorized_keys` 追記＋`icacls`＋接続確認） | private PC から remote 機へ初めて SSH 接続する前（下の「リモートSSH設定」の直前） |
-| リモートSSH設定（private） | `windows\tools\Set-OrcaClient.ps1`（Tailnet IP `100.x.y.z` で `Host remote` を設定〔既存 `winhost` も移行〕し、`ProxyJump remote` の `orca-containers.conf` 自動同期タスクを登録） | private PC から remote 機の devcontainer へ接続したいとき（Tailscale・公開鍵登録後に 1 回） |
+| リモートSSH設定（private） | `windows\tools\Set-OrcaClient.ps1`（Tailnet IP `100.x.y.z` で `Host remote` を設定〔既存 `winhost` も移行〕し、`ProxyJump remote` の `orca-containers.conf` 自動同期タスクを登録。winhost 経由の古いコンテナ設定は削除。Orca の既存 SSH ターゲットは更新されないので Orca で削除・再追加） | private PC から remote 機の devcontainer へ接続したいとき（Tailscale・公開鍵登録後に 1 回） |
 | デスクトップ整理・workspace | `Start-Setup.ps1 -WindowsSettings -Workspace`（ショートカット全削除・黒単色壁紙・BGInfo 適用＆自動起動・workspace 作成） | ユーザー段の初回が流れなかった PC、または壁紙・BGInfo を再適用したいとき |
 | アプリ再確認 | `winget` / `choco` / `npm` / `uv` / `cargo` の導入状況を再取得 | 左欄のアプリ一覧を更新したいとき |
 | ログのフォルダを開く | `C:\ProgramData\PCManagement\logs` | 失敗したとき |

@@ -575,7 +575,7 @@ function Get-TailscalePeerIpMap {
 function Show-OrcaClientDialog {
     param(
         [string]$Title = 'リモート SSH 設定（private → remote コンテナ）',
-        [string]$Note  = "リモート機の Tailnet IP（100.x.y.z）で ~/.ssh/config の Host remote とコンテナ自動同期（ProxyJump remote）を設定します。`r`n既存の Host winhost がある場合は Host remote へ移行・上書きします。"
+        [string]$Note  = "リモート機の Tailnet IP（100.x.y.z）で ~/.ssh/config の Host remote とコンテナ自動同期（ProxyJump remote）を設定します。`r`n既存の Host winhost と winhost 経由の古いコンテナ設定は移行・削除します。`r`nOrca に登録済みの SSH ターゲットは更新されないため、Orca で削除して ~/.ssh/config から再追加してください。"
     )
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title
@@ -859,7 +859,7 @@ New-Button -Key 'sshKey' -Text 'リモートSSH鍵登録（private）' `
 New-Button -Key 'ssh' -Text 'リモートSSH設定（private）' `
     -When 'private PC から remote 機のコンテナへ接続したいとき（Tailscale・SSH鍵登録後に1回）' `
     -Summary 'Set-OrcaClient.ps1 で Tailnet IP の Host remote と ProxyJump remote の自動同期を設定します' `
-    -Detail '~/.ssh/config に Include orca-containers.conf と Host remote（HostName は Tailnet IP 100.x.y.z に自動解決、既存 Host winhost も移行）を設定し、リモート機のコンテナ接続先（ProxyJump remote）をログオン時・6時間ごとに自動同期するタスクを登録します。' `
+    -Detail '~/.ssh/config に Include orca-containers.conf と Host remote（HostName は Tailnet IP 100.x.y.z に自動解決、既存 Host winhost も移行、winhost 経由の古いコンテナ設定は削除）を設定し、リモート機のコンテナ接続先（ProxyJump remote）をログオン時・6時間ごとに自動同期するタスクを登録します。Orca の既存 SSH ターゲットは自動更新されないため、Orca で削除・再追加が必要です。' `
     -OnClick {
     $cfg = Show-OrcaClientDialog
     if (-not $cfg) { Add-Log 'リモート SSH 設定をキャンセルしました。' 'warn'; return }

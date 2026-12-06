@@ -4,6 +4,11 @@
     "ring": "main",
     "tags": []
   },
+  "DEMIAN": {
+    "role": "private",
+    "ring": "main",
+    "tags": []
+  },
   "RMT-01": {
     "role": "remote",
     "ring": "release",
