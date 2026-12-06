@@ -7,7 +7,8 @@
 #   1. Resolve HostName to its Tailscale IPv4 (100.x.y.z) via `tailscale ip -4` unless an IP is given.
 #   2. ~/.ssh/config: put `Include orca-containers.conf` at the top and ensure `Host remote` points to
 #      that Tailnet IP (migrating any legacy `Host winhost` block to `Host remote`).
-#      Entries from the Include come first, so older hand-written container entries are harmless (delete them later).
+#      Entries from the Include come first; older hand-written container entries that jump through
+#      winhost (and their Port-only blocks) are removed.
 #   3. Install %LOCALAPPDATA%\orca-ssh\sync.ps1, which pulls the host's ~/.ssh/orca-containers.conf
 #      (written by `llm` on the host with `ProxyJump remote`) into ~/.ssh/orca-containers.conf.
 #   4. Register a scheduled task that runs the sync at logon and every 6 hours, then run it once.
@@ -75,6 +76,31 @@ if ($text -match $remotePattern) {
     $sep  = if (-not $text.EndsWith("`n")) { "`n`n" } else { "`n" }
     $text = $text + $sep + $remoteBlock
 }
+
+# Drop hand-written container blocks from the winhost era (ProxyJump/ProxyCommand through winhost).
+# OpenSSH reads the Include first so they are mostly shadowed, but hosts missing from the Include fall
+# through to `winhost` (which no longer exists), and Orca may pick them up when it imports ~/.ssh/config.
+# The Port-only `Host <alias>` blocks that went with them are dropped too.
+$blockRx = '(?im)^Host[ \t]+([^\r\n]+?)[ \t]*\r?\n((?:[ \t]+\S.*(?:\r?\n|$))*)(?:[ \t]*\r?\n)*'
+$legacyAliases = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$text = [regex]::Replace($text, $blockRx, [Text.RegularExpressions.MatchEvaluator]{
+    param($m)
+    if ($m.Groups[2].Value -match '(?im)^[ \t]+(ProxyJump[ \t]+winhost[ \t]*$|ProxyCommand[ \t].*\bwinhost\b)') {
+        foreach ($a in ($m.Groups[1].Value.Trim() -split '\s+')) { [void]$legacyAliases.Add($a) }
+        return ''
+    }
+    return $m.Value
+})
+if ($legacyAliases.Count -gt 0) {
+    $text = [regex]::Replace($text, $blockRx, [Text.RegularExpressions.MatchEvaluator]{
+        param($m)
+        $names = @($m.Groups[1].Value.Trim() -split '\s+')
+        $portOnly = $m.Groups[2].Value -match '^(?:[ \t]+Port[ \t]+\d+[ \t]*(?:\r?\n|$))+$'
+        if ($names.Count -eq 1 -and $legacyAliases.Contains($names[0]) -and $portOnly) { return '' }
+        return $m.Value
+    })
+    Write-Host "Removed legacy winhost container entries: $(@($legacyAliases) -join ', ')" -ForegroundColor Yellow
+}
 $text = $text.TrimEnd("`r", "`n") + "`n"
 if ($text -ne $orig) {
     if (Test-Path $config) { Copy-Item $config "$config.bak-$(Get-Date -Format yyyyMMdd-HHmmss)" }
@@ -132,3 +158,7 @@ Write-Host "Sync: $(Get-Content "$syncDir\sync.log")"
 if (Test-Path "$sshDir\orca-containers.conf") {
     Write-Host 'Containers:' ((Select-String -Path "$sshDir\orca-containers.conf" -Pattern '^Host (\S+)').Matches | ForEach-Object { $_.Groups[1].Value }) -ForegroundColor Green
 }
+# Orca keeps a snapshot of each SSH target (host, port, jump host) from when it was added and does not
+# re-read ~/.ssh/config, so targets added in the winhost era keep the old route.
+Write-Host 'Orca: SSH targets added before this setup keep their old host/port/jump (e.g. winhost).' -ForegroundColor Yellow
+Write-Host '      Remove them in Orca and add them again from ~/.ssh/config (they should show 127.0.0.1 via remote).' -ForegroundColor Yellow
