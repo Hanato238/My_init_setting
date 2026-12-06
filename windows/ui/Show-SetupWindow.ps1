@@ -89,6 +89,7 @@ function Get-MachineTask {
 }
 
 $script:hostEntry = $null
+$script:remoteHosts = @()
 function Get-CurrentStatus {
     $hosts = $null; $hostsError = ''
     $hostsPath = Join-Path $repoRoot 'fleet\hosts.json'
@@ -98,8 +99,12 @@ function Get-CurrentStatus {
         $hostsError = $_.Exception.Message
     }
     $script:hostEntry = $null
+    $script:remoteHosts = @()
     if ($hosts) {
         try { $script:hostEntry = Get-HostEntry -Hosts $hosts -HostName $hostName } catch { }
+        foreach ($p in $hosts.PSObject.Properties) {
+            if ($p.Value -and $p.Value.role -eq 'remote') { $script:remoteHosts += $p.Name.ToLowerInvariant() }
+        }
     }
     return Get-SetupStatus -HostName $hostName -Hosts $hosts -HostsError $hostsError `
         -State (Read-UpdaterState (Join-Path $dataRoot 'state.json')) -Task (Get-MachineTask) `
@@ -545,6 +550,86 @@ function Get-TailscaleAuthKey([string]$EnvName, [string]$Role, [string]$Tailnet)
     return $null
 }
 
+function Show-OrcaClientDialog {
+    param(
+        [string]$Title = 'リモート SSH 設定（private → remote コンテナ）',
+        [string]$Note  = "リモート機の devcontainer に接続するための ~/.ssh/config（Host winhost＋orca-containers.conf 自動同期）を設定します。`r`n前提: Tailscale 接続済み、公開鍵をリモート機の administrators_authorized_keys に登録済みであること。"
+    )
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = $Title
+    $dlg.Size = New-Object System.Drawing.Size(540, 290)
+    $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.StartPosition = 'CenterParent'
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.Font = $uiFont
+
+    $noteLbl = New-Object System.Windows.Forms.Label
+    $noteLbl.Location = New-Object System.Drawing.Point(14, 12)
+    $noteLbl.Size = New-Object System.Drawing.Size(496, 54)
+    $noteLbl.Text = $Note
+
+    $lblHost = New-Object System.Windows.Forms.Label
+    $lblHost.Text = '接続先ホスト (HostName):'
+    $lblHost.Location = New-Object System.Drawing.Point(14, 76)
+    $lblHost.Size = New-Object System.Drawing.Size(175, 24)
+
+    $cbHost = New-Object System.Windows.Forms.ComboBox
+    $cbHost.Location = New-Object System.Drawing.Point(195, 73)
+    $cbHost.Size = New-Object System.Drawing.Size(315, 26)
+    $cbHost.DropDownStyle = 'DropDown'
+    foreach ($rh in $script:remoteHosts) { [void]$cbHost.Items.Add($rh) }
+    if ($cbHost.Items.Count -gt 0) { $cbHost.SelectedIndex = 0 }
+
+    $lblUser = New-Object System.Windows.Forms.Label
+    $lblUser.Text = 'リモートユーザー名 (User):'
+    $lblUser.Location = New-Object System.Drawing.Point(14, 114)
+    $lblUser.Size = New-Object System.Drawing.Size(175, 24)
+
+    $tbUser = New-Object System.Windows.Forms.TextBox
+    $tbUser.Location = New-Object System.Drawing.Point(195, 111)
+    $tbUser.Size = New-Object System.Drawing.Size(315, 26)
+    $tbUser.Text = $env:USERNAME
+
+    $lblKey = New-Object System.Windows.Forms.Label
+    $lblKey.Text = '秘密鍵 (IdentityFile):'
+    $lblKey.Location = New-Object System.Drawing.Point(14, 152)
+    $lblKey.Size = New-Object System.Drawing.Size(175, 24)
+
+    $tbKey = New-Object System.Windows.Forms.TextBox
+    $tbKey.Location = New-Object System.Drawing.Point(195, 149)
+    $tbKey.Size = New-Object System.Drawing.Size(315, 26)
+    $tbKey.Text = '~/.ssh/id_ed25519'
+
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = '実行'
+    $ok.Location = New-Object System.Drawing.Point(344, 200)
+    $ok.Size = New-Object System.Drawing.Size(80, 30)
+    $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
+
+    $cancel = New-Object System.Windows.Forms.Button
+    $cancel.Text = 'キャンセル'
+    $cancel.Location = New-Object System.Drawing.Point(430, 200)
+    $cancel.Size = New-Object System.Drawing.Size(80, 30)
+    $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+
+    $dlg.AcceptButton = $ok
+    $dlg.CancelButton = $cancel
+    $dlg.Controls.AddRange(@($noteLbl, $lblHost, $cbHost, $lblUser, $tbUser, $lblKey, $tbKey, $ok, $cancel))
+    try {
+        if ($dlg.ShowDialog($form) -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+        $h = $cbHost.Text.Trim()
+        if (-not $h) { return $null }
+        $u = $tbUser.Text.Trim()
+        if (-not $u) { $u = $env:USERNAME }
+        $k = $tbKey.Text.Trim()
+        if (-not $k) { $k = '~/.ssh/id_ed25519' }
+        return @{ HostName = $h; HostUser = $u; IdentityFile = $k }
+    } finally {
+        $dlg.Dispose()
+    }
+}
+
 # --- Status and buttons ---
 
 $buttons = [ordered]@{}
@@ -615,6 +700,8 @@ function Update-Buttons {
     $buttons.wsl.Enabled       = -not $running
     $buttons.bws.Enabled       = -not $running
     $buttons.tailscale.Enabled = -not $running
+    $buttons.sshKey.Enabled    = -not $running
+    $buttons.ssh.Enabled       = -not $running
     $buttons.desktop.Enabled   = -not $running
     $buttons.apps.Enabled      = ($null -eq $script:invJob) -and $hostOk
 }
@@ -726,6 +813,31 @@ New-Button -Key 'tailscale' -Text '4. Tailscale にログイン' `
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($tsCmd))
     Add-Log "Tailscale へ無人参加します（role=$role, tailnet=$tailnet, 取得元=$($resolved.Source)）。" 'info'
     Start-Step -Name 'Tailscale 無人参加（--unattended）' -Exe $psExe -Arguments "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
+}
+
+New-Button -Key 'sshKey' -Text 'リモートSSH鍵登録（private）' `
+    -When 'private PC から remote 機へ初めて SSH 接続する前（「リモートSSH設定」の直前に1回）' `
+    -Summary 'private PC の公開鍵（~/.ssh/id_ed25519.pub）を生成し、remote 機の administrators_authorized_keys へ登録します' `
+    -Detail '別窓で Register-RemoteSshKey.ps1 を起動します。鍵が無ければ自動生成し、ssh で1回パスワードログインして公開鍵追記・icacls 権限設定・パスワードなし接続確認まで一括で行います。' `
+    -OnClick {
+    $cfg = Show-OrcaClientDialog `
+        -Title 'リモート SSH 公開鍵登録（private → remote）' `
+        -Note "この PC の公開鍵（未作成なら ~/.ssh/id_ed25519 を生成）を、リモート機の administrators_authorized_keys へ登録します。`r`n別の窓が開くので、初回のみリモート側 Windows のパスワードを入力してください。"
+    if (-not $cfg) { Add-Log 'リモート SSH 公開鍵登録をキャンセルしました。' 'warn'; return }
+    $cmd = ConvertTo-ScriptCommand -ScriptPath (Join-Path $repoRoot 'windows\tools\Register-RemoteSshKey.ps1') -Params $cfg
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    Start-Process $psExe -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
+    Add-Log "リモート SSH 公開鍵登録（$($cfg.HostUser)@$($cfg.HostName)）を別の窓で開きました。リモート側のパスワードを入力してください。" 'info'
+}
+
+New-Button -Key 'ssh' -Text 'リモートSSH設定（private）' `
+    -When 'private PC から remote 機のコンテナへ接続したいとき（Tailscale・SSH鍵登録後に1回）' `
+    -Summary 'Set-OrcaClient.ps1 で ~/.ssh/config（Host winhost）とコンテナ一覧の自動同期を設定します' `
+    -Detail '~/.ssh/config に Include orca-containers.conf と Host winhost を追加し、リモート機で llm が生成するコンテナ接続先をログオン時・6時間ごとに自動同期するタスクを登録します。' `
+    -OnClick {
+    $cfg = Show-OrcaClientDialog
+    if (-not $cfg) { Add-Log 'リモート SSH 設定をキャンセルしました。' 'warn'; return }
+    Start-ScriptStep 'リモートSSH設定（Set-OrcaClient）' (Join-Path $repoRoot 'windows\tools\Set-OrcaClient.ps1') $cfg
 }
 
 New-Button -Key 'desktop' -Text 'デスクトップ整理・workspace' `

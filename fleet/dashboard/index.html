@@ -837,14 +837,14 @@ footer { color: var(--muted); font-size: 12px; }
         </thead>
         <tbody>
           <tr><td class="mono">Setup.cmd</td><td>入口のバッチファイル。<code>Show-SetupWindow.ps1</code> を非表示コンソール＋STA で起動</td></tr>
-          <tr><td class="mono">windows/ui/Show-SetupWindow.ps1</td><td>WinForms セットアップ画面（UAC 昇格・状態表示・非同期アプリ導入確認・9 ボタン・ログ追跡・ボタン説明タブ）</td></tr>
+          <tr><td class="mono">windows/ui/Show-SetupWindow.ps1</td><td>WinForms セットアップ画面（UAC 昇格・状態表示・非同期アプリ導入確認・11 ボタン・ログ追跡・ボタン説明タブ）</td></tr>
           <tr><td class="mono">windows/updater/UpdaterCore.psm1</td><td>OS 非依存の共通ロジック（台帳読込・適用要否・パッケージ合成・各種パーサー・アプリ導入判定・Tailscale 引数生成・ロック）</td></tr>
           <tr><td class="mono">windows/updater/Register-Updater.ps1</td><td><code>C:\ProgramData\PCManagement\</code> の ACL 保護・<code>bin\</code> コピー・2 タスク登録・<code>-RunNow</code> での初回／即時実行</td></tr>
           <tr><td class="mono">windows/updater/Invoke-MachineUpdate.ps1</td><td>マシン段本体（SYSTEM）。GitHub 確認・スナップショット展開・<code>-Scope Machine</code> 適用・レポート生成</td></tr>
           <tr><td class="mono">windows/updater/Invoke-UserUpdate.ps1</td><td>ユーザー段本体（本人）。<code>-Scope User</code> 適用・エイリアス・MCP・初回のみのデスクトップ整理＆workspace</td></tr>
           <tr><td class="mono">windows/installer/Install-Apps.ps1</td><td>パッケージ導入本体（<code>winget</code> / <code>wingetUser</code>〔<code>--scope</code> フォールバック〕/ <code>choco</code> / <code>local</code> / <code>nvm</code> v2 / <code>npm</code> / <code>uv</code> / <code>cargo</code> / PS モジュール）</td></tr>
           <tr><td class="mono">windows/tools/Initialize-Security.ps1</td><td><code>bws</code>（Bitwarden Secrets Manager）から <code>SecretStore (LocalStore)</code> への秘密情報同期</td></tr>
-          <tr><td class="mono">windows/tools/Setup-Wsl.ps1 等</td><td>手動 1 回用の単発ツール群（WSL 初期設定・WSL workspace マウント・Orca クライアント・Office ODT）</td></tr>
+          <tr><td class="mono">windows/tools/Setup-Wsl.ps1 等</td><td>手動 1 回用の単発ツール群（WSL 初期設定・WSL workspace マウント・SSH 公開鍵登録・Orca クライアント・Office ODT）</td></tr>
           <tr><td class="mono">windows/settings/Set-WindowsSettings.ps1</td><td>OS 設定の入口（<code>-Part Machine</code>: Windows 機能、<code>-Part User</code>: デスクトップ整理＋Docker WSL 連携）</td></tr>
           <tr><td class="mono">windows/settings/Clear-DesktopTaskbar.ps1</td><td>デスクトップ（OneDrive 対応）＆タスクバーのショートカット全削除・検索バー非表示・黒単色壁紙（<code>#000000</code>）・BGInfo 適用＆ログオン自動起動登録</td></tr>
           <tr><td class="mono">windows/settings/Set-Workspace.ps1</td><td><code>~/workspace</code> ディレクトリの作成</td></tr>
@@ -1157,6 +1157,32 @@ const SETUP_BUTTONS = [
     ],
     roles: 'private: ブラウザ（own） / remote: 無人参加（own） / lending: 無人参加（lending）',
     io: '一時ファイル: %TEMP%\\PCManagementSetup\\ts-authkey.tmp（実行後即削除）',
+  },
+  {
+    key: 'sshKey', label: 'リモートSSH鍵登録（private）', tone: 't-ok', when: 'private PC から remote 機へ初回 SSH 接続する前',
+    priv: '本人（対話用の別窓）',
+    cmd: 'windows\\tools\\Register-RemoteSshKey.ps1 -HostName <remote> -HostUser <user> -IdentityFile ~/.ssh/id_ed25519',
+    steps: [
+      'fleet/hosts.json の remote ホストを候補にしたダイアログで接続先・ユーザー名・鍵パスを指定',
+      'ローカルに ~/.ssh/id_ed25519 が無ければパスフレーズなしで自動生成',
+      '別窓で ssh ログイン（初回のみパスワード入力）し、remote 機の C:\\ProgramData\\ssh\\administrators_authorized_keys へ UTF-8（BOM なし）で重複なく追記',
+      'Windows OpenSSH 必須の icacls 権限（SYSTEM / Administrators のみ）を自動設定し、BatchMode=yes でパスワードなし接続を即検証',
+    ],
+    roles: 'private PC 向け（この直後に「リモートSSH設定（private）」を実行する）',
+    io: 'ローカル: ~/.ssh/id_ed25519(.pub) / リモート: C:\\ProgramData\\ssh\\administrators_authorized_keys',
+  },
+  {
+    key: 'ssh', label: 'リモートSSH設定（private）', tone: 't-ok', when: 'private PC から remote 機のコンテナへ接続したいとき',
+    priv: '管理者（子プロセス）',
+    cmd: 'windows\\tools\\Set-OrcaClient.ps1 -HostName <remote> -HostUser <user> -IdentityFile ~/.ssh/id_ed25519',
+    steps: [
+      'fleet/hosts.json の remote ホストを候補にしたダイアログで接続先ホスト・ユーザー名・秘密鍵を指定',
+      '~/.ssh/config 先頭に Include orca-containers.conf と Host winhost を追加（既存ファイルはバックアップ）',
+      '%LOCALAPPDATA%\\orca-ssh\\sync.ps1 を配置し、リモート機で llm が生成する ~/.ssh/orca-containers.conf を取得',
+      'ログオン時＋6 時間ごとのタスク「Orca SSH config sync」を登録して初回同期を実行',
+    ],
+    roles: 'private PC 向け（前提: Tailscale 接続済み・公開鍵をリモート機の administrators_authorized_keys に登録済み）',
+    io: '~/.ssh/config・~/.ssh/orca-containers.conf・%LOCALAPPDATA%\\orca-ssh\\{sync.ps1,sync.log}',
   },
   {
     key: 'desktop', label: 'デスクトップ整理・workspace', tone: 't-ok', when: '初回未実施 PC・壁紙/BGInfo 再適用時',
