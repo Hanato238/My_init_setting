@@ -10,7 +10,8 @@
 | `Invoke-UserUpdate.ps1` | ユーザー段。ログオン時に本人の権限で。private / remote のみ（lending では何もしない） |
 | `Register-Updater.ps1` | 2つのタスクの登録（冪等）と `-Unregister`。`-RunNow` で両方の段を今すぐ流す（新しい PC の初回セットアップの入口） |
 | `../ui/Show-SetupWindow.ps1` | セットアップの画面。リポジトリ直下の `Setup.cmd` から開く。状態の表示と、上の各スクリプトを呼ぶボタンだけ |
-| `UpdaterCore.psm1` | 判断ロジック（適用要否・未登録判定・レポート・outbox・ログ・ロック）。Windows に依存しない |
+| `UpdaterCore.psm1` | 判断ロジック（適用要否・未登録判定・レポート・送信先・outbox の再送・ログ・ロック）。Windows に依存しない |
+| `../fleet-server/` | 管理サーバー（レポートの受信・保存とダッシュボードの配信）。`Register-FleetServer.ps1` を server.json の host のマシン段が呼ぶ |
 | `../tests/` | `UpdaterCore.psm1` / `Set-Aliases.ps1` などの Pester テスト（画面の状態表示 `Get-SetupStatus` も含む） |
 
 ## 動き
@@ -27,7 +28,9 @@
    - `Install-Apps.ps1 -Role <role> -Tags <tags> -Scope Machine -Update -IncludeLocalApps`（winget / choco / local）
    - `Set-WindowsSettings.ps1 -Part Machine`（Windows の機能の有効化）
    - remote なら `Set-ServerMode.ps1 -Mode On`（sshd が無ければ Windows の追加機能として入れる）
-5. レポート（`fleet/dashboard/sample/reports.json` の1件と同じ形）を作る。送信先が未設定か送れなければ `outbox\` に溜める（送信はフェーズ3）
+5. 自分が `fleet/server.json` の host なら、`windows/fleet-server/Register-FleetServer.ps1` を実行して管理サーバー（タスク・ダッシュボード）を最新にする（適用の有無に関係なく毎回。失敗はレポートの failures に載せるだけで止めない）
+6. レポート（`fleet/dashboard/sample/reports.json` の1件と同じ形）を作って管理サーバーへ送る。送り先は `config.json` の `reportUrl`、無ければ `https://<server.json の host 小文字>.<MagicDNS 接尾辞>/api/report`（接尾辞は `tailscale status --json` の `MagicDNSSuffix`）。Tailscale のノード名が Windows のホスト名と同じであることが前提（改名・重複で `-1` が付くと届かない。そのときは `reportUrl` で固定する）。
+   送る前に `outbox\` の未送信分を古い順に再送し、成功したものは消す（途中で失敗したらそこで止める）。送り先が決まらないか送れなければ、新しいレポートも `outbox\` に溜めて次回に回す
 
 **ユーザー段**（`Invoke-UserUpdate.ps1`）: マシン段が最後に適用したコミットを使い、
 `Install-Apps.ps1 -Scope User -Update`（`wingetUser` の winget アプリを `--scope user` で、npm / uv / cargo、PowerShell モジュール。Node 22 が無ければ入れる）、
@@ -108,8 +111,8 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 | `C:\ProgramData\PCManagement\repo\<sha>\` | 適用したコミット（今回と前回の2つを残す） |
 | `C:\ProgramData\PCManagement\bin\` | タスクが起動するスクリプトのコピー（適用のたびに更新） |
 | `C:\ProgramData\PCManagement\logs\update-YYYYMMDD.log` | マシン段のログ（30日で削除） |
-| `C:\ProgramData\PCManagement\outbox\` | 未送信のレポート |
-| `C:\ProgramData\PCManagement\config.json` | `{ "reportUrl": "" }`（フェーズ3で送信先を書く。無ければ outbox に溜める） |
+| `C:\ProgramData\PCManagement\outbox\` | 未送信のレポート（次回のマシン段が古い順に再送して消す） |
+| `C:\ProgramData\PCManagement\config.json` | 任意。`{ "reportUrl": "https://..." }` を書くと送り先をそれに固定する。無ければ server.json の host の tailnet URL |
 | `%LOCALAPPDATA%\PCManagement\logs\user-update-YYYYMMDD.log` | ユーザー段のログ（30日で削除） |
 | `%LOCALAPPDATA%\PCManagement\user-state.json` | ユーザー段の前回実行 |
 

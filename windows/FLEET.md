@@ -158,3 +158,16 @@
 - そのため SYSTEM のマシン段では入れず、パッケージ一覧に `wingetUser` キーを足して、ユーザー段が `winget install --scope user` で入れる。`base.json` に置くので、private / remote のどのユーザーにも入る。
 - lending はユーザー段が無いので入らない（入れるなら、lending にユーザー段を足すか、利用者が自分で入れる）。
 - マシン段のレポート（SYSTEM の winget）には本人のアプリが出ないため、ダッシュボードは `wingetUser` の導入済みを照合しない（npm 等と同じ扱い）。
+
+## 決定の追記（フェーズ3・管理サーバー）
+- サーバー機は `fleet/server.json`（`{ "host": "WSB3-REMOTE", "port": 8080 }`）で指定する。hosts.json の形は変えていない。各 PC は main から読む。
+- 本体は `windows/fleet-server/`。`FleetServerCore.psm1`（検証・ルーティング・設定。Pester 対象）、`Start-FleetServer.ps1`（HttpListener）、`Register-FleetServer.ps1`（タスク `\PCManagement\FleetServer` と `tailscale serve`）。
+  server.json の host のマシン段が、適用のたびでなく実行のたびに `Register-FleetServer.ps1` を呼び、bin と www を最新にする。
+- API（`http://localhost:<port>/`、外へは `tailscale serve` の HTTPS 443）:
+  - `GET /` ダッシュボード（`<!doctype html>` を付けて返す）、`GET /config.json`（GitHub raw の fleetBase・branchesApi・`reportsUrl: "api/reports"`・staleHours）
+  - `GET /api/reports` → `{ generatedAt, reports: [...] }`、`POST /api/report` → レポート 1 件（上限 1 MB）。host 名は `^[A-Za-z0-9-]{1,63}$`、appliedSha は 40 桁 hex か空。台帳に無い host も保存する（画面が「台帳に未登録」と出す）。
+  - 保存先は `C:\ProgramData\PCManagement\server\reports\<host>.json`（Git の外）。ログは `logs\fleet-server-YYYYMMDD.log`。
+- 送り先は `https://<host小文字>.<MagicDNS 接尾辞>/api/report`。`config.json` の `reportUrl` があればそれを優先する。送れなかったレポートは outbox に溜め、次のマシン段が古い順に再送する。
+- 前提: 送り先の `<host小文字>.<MagicDNS 接尾辞>` は、サーバー機の Tailscale のノード名が Windows のホスト名と同じであることを前提にする（改名や重複で `-1` が付くと届かない。そのときは config.json の `reportUrl` で固定する）。
+- 手動手順（1回だけ）: tailnet の管理画面（Admin console > DNS）で MagicDNS と HTTPS 証明書を有効にする。無効のままだと `tailscale serve` が失敗し、レポートの failures に `fleet-server` として出る。
+- まだ入れていないもの: 送信元の認証（`tailscale whois` 照合。フェーズ7）、lending の tailnet 越しの送信。`fleet/roles.json`・`fleet/lgpo/` が無いので、画面はその部分を「見つからない」と表示する。

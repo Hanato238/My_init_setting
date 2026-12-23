@@ -316,7 +316,7 @@ if ($activeManagers -contains 'choco') {
 # Not tied to a specific package manager, so it only runs on a full (no -Only) run.
 # Installed with -Scope CurrentUser, so it belongs to the User scope.
 if ($Only.Count -eq 0 -and $Scope -ne 'Machine') {
-    $psModules = @('Microsoft.PowerShell.SecretManagement', 'Microsoft.PowerShell.SecretStore')
+    $psModules = @('Microsoft.PowerShell.SecretManagement', 'Microsoft.PowerShell.SecretStore', 'powershell-yaml')
     Write-Host "$(if ($Update) { 'Updating' } else { 'Installing' }) PowerShell modules..." -ForegroundColor Cyan
     if ($DryRun) {
         foreach ($mod in $psModules) {

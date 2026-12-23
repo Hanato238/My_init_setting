@@ -17,6 +17,7 @@ BeforeAll {
 Describe 'Get-FleetUrl' {
     It 'builds the GitHub URLs from the one repository setting' {
         Get-FleetUrl Hosts | Should -Be 'https://raw.githubusercontent.com/Hanato238/My_init_setting/main/fleet/hosts.json'
+        Get-FleetUrl Server | Should -Be 'https://raw.githubusercontent.com/Hanato238/My_init_setting/main/fleet/server.json'
         Get-FleetUrl Branch -Ref release | Should -Be 'https://api.github.com/repos/Hanato238/My_init_setting/branches/release'
         Get-FleetUrl Zip -Ref $shaA | Should -Be "https://github.com/Hanato238/My_init_setting/archive/$shaA.zip"
         Get-ZipRootName $shaA | Should -Be "My_init_setting-$shaA"
@@ -187,6 +188,117 @@ Describe 'Submit-UpdateReport' {
         $r = Submit-UpdateReport -Report $report -Endpoint '' -OutboxDir $outbox -Now $now
         $bytes = [IO.File]::ReadAllBytes($r.Path)
         $bytes[0] | Should -Be ([byte][char]'{')
+    }
+}
+
+Describe 'Get-ReportUrl' {
+    It 'uses reportUrl from config.json when set' {
+        $cfg = '{ "reportUrl": "https://manual.example/api/report" }' | ConvertFrom-Json
+        Get-ReportUrl -Config $cfg -ServerHost 'WSB3-REMOTE' -DnsSuffix 'tail1.ts.net' | Should -Be 'https://manual.example/api/report'
+    }
+    It 'builds the tailnet URL from the server host and MagicDNS suffix' {
+        $cfg = '{ "reportUrl": "" }' | ConvertFrom-Json
+        Get-ReportUrl -Config $cfg -ServerHost 'WSB3-REMOTE' -DnsSuffix 'tail1.ts.net' | Should -Be 'https://wsb3-remote.tail1.ts.net/api/report'
+        Get-ReportUrl -Config $null -ServerHost 'WSB3-REMOTE' -DnsSuffix 'tail1.ts.net.' | Should -Be 'https://wsb3-remote.tail1.ts.net/api/report'
+    }
+    It 'returns $null when the destination cannot be worked out' {
+        Get-ReportUrl -Config $null -ServerHost 'WSB3-REMOTE' -DnsSuffix '' | Should -BeNullOrEmpty
+        Get-ReportUrl -Config $null -ServerHost '' -DnsSuffix 'tail1.ts.net' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Submit-OutboxReports' {
+    BeforeEach {
+        $script:outbox = Join-Path $TestDrive ([guid]::NewGuid())
+        New-Item -ItemType Directory $outbox | Out-Null
+        foreach ($t in '20261129T100000', '20261129T090000', '20261129T110000') {
+            Set-Content (Join-Path $outbox "PRV-01-$t.json") $t
+        }
+        $script:sentOrder = @()
+    }
+    It 'sends oldest first and deletes what was sent' {
+        $r = Submit-OutboxReports -OutboxDir $outbox -Endpoint 'https://s/api/report' -Sender { param($Url, $Json) $script:sentOrder += $Json.Trim() }
+        $r.Sent | Should -Be 3
+        $r.Remaining | Should -Be 0
+        $sentOrder | Should -Be @('20261129T090000', '20261129T100000', '20261129T110000')
+        @(Get-ChildItem $outbox).Count | Should -Be 0
+    }
+    It 'stops at the first failure and keeps the rest' {
+        $script:calls = 0
+        $r = Submit-OutboxReports -OutboxDir $outbox -Endpoint 'https://s/api/report' -Sender {
+            param($Url, $Json)
+            $script:calls++
+            if ($script:calls -eq 2) { throw 'unreachable' }
+        }
+        $r.Sent | Should -Be 1
+        $r.Remaining | Should -Be 2
+        $calls | Should -Be 2
+        @(Get-ChildItem $outbox | ForEach-Object Name | Sort-Object) | Should -Be @('PRV-01-20261129T100000.json', 'PRV-01-20261129T110000.json')
+    }
+    It 'moves a report the server rejects (4xx) to rejected\\ and keeps going' {
+        $script:calls = 0
+        $r = Submit-OutboxReports -OutboxDir $outbox -Endpoint 'https://s/api/report' -Sender {
+            param($Url, $Json)
+            $script:calls++
+            if ($script:calls -eq 1) {
+                $ex = [Exception]::new('bad request')
+                $ex | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = 400 })
+                throw $ex
+            }
+        }
+        $r.Sent | Should -Be 2
+        $r.Rejected | Should -Be 1
+        $r.Remaining | Should -Be 0
+        @(Get-ChildItem (Join-Path $outbox 'rejected') | ForEach-Object Name) | Should -Be @('PRV-01-20261129T090000.json')
+    }
+    It 'stops (and keeps the file) on 4xx answers other than 400/413/415/422' {
+        foreach ($code in 403, 404, 408, 429) {
+            $script:code = $code
+            $r = Submit-OutboxReports -OutboxDir $outbox -Endpoint 'https://s/api/report' -Sender {
+                param($Url, $Json)
+                $ex = [Exception]::new('http error')
+                $ex | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $script:code })
+                throw $ex
+            }
+            $r.Sent | Should -Be 0 -Because "$code"
+            $r.Rejected | Should -Be 0 -Because "$code"
+            $r.Remaining | Should -Be 3 -Because "$code"
+        }
+        Test-Path (Join-Path $outbox 'rejected') | Should -BeFalse
+    }
+    It 'treats only 400/413/415/422 as rejected' {
+        foreach ($c in 400, 413, 415, 422) { Test-RejectedStatus $c | Should -BeTrue -Because "$c" }
+        foreach ($c in 403, 404, 408, 429, 500, 503) { Test-RejectedStatus $c | Should -BeFalse -Because "$c" }
+        Test-RejectedStatus $null | Should -BeFalse
+    }
+    It 'stops on a 5xx answer' {
+        $r = Submit-OutboxReports -OutboxDir $outbox -Endpoint 'https://s/api/report' -Sender {
+            param($Url, $Json)
+            $ex = [Exception]::new('server error')
+            $ex | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = 503 })
+            throw $ex
+        }
+        $r.Sent | Should -Be 0
+        $r.Rejected | Should -Be 0
+        $r.Remaining | Should -Be 3
+    }
+    It 'does nothing when the outbox does not exist' {
+        $r = Submit-OutboxReports -OutboxDir (Join-Path $TestDrive 'none') -Endpoint 'https://s/api/report' -Sender { throw 'must not be called' }
+        $r.Sent | Should -Be 0
+        $r.Remaining | Should -Be 0
+    }
+}
+
+Describe 'Get-SendFailureStatus / Test-FleetHostName' {
+    It 'extracts the HTTP status or returns $null' {
+        $ex = [Exception]::new('x'); $ex | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = 413 })
+        Get-SendFailureStatus $ex | Should -Be 413
+        Get-SendFailureStatus ([Exception]::new('network down')) | Should -BeNullOrEmpty
+    }
+    It 'validates host names strictly' {
+        Test-FleetHostName 'WSB3-REMOTE' | Should -BeTrue
+        foreach ($n in '', 'a b', "A`n", 'CON', 'nul', 'COM1', 'LPT9', 'a.b') { Test-FleetHostName $n | Should -BeFalse -Because "'$n'" }
+        Test-FleetHostName 'COM10' | Should -BeTrue
     }
 }
 

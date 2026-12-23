@@ -16,12 +16,14 @@ $script:RepoName  = 'My_init_setting'
 
 function Get-FleetUrl {
     param(
-        [Parameter(Mandatory)][ValidateSet('Hosts', 'Branch', 'Zip')][string]$Kind,
+        [Parameter(Mandatory)][ValidateSet('Hosts', 'Server', 'Branch', 'Zip')][string]$Kind,
         [string]$Ref = 'main'
     )
     switch ($Kind) {
         # hosts.json always comes from main, whatever ring the host follows.
         'Hosts'  { return "https://raw.githubusercontent.com/$script:RepoOwner/$script:RepoName/main/fleet/hosts.json" }
+        # server.json (which host runs the dashboard / report server) also always comes from main.
+        'Server' { return "https://raw.githubusercontent.com/$script:RepoOwner/$script:RepoName/main/fleet/server.json" }
         'Branch' { return "https://api.github.com/repos/$script:RepoOwner/$script:RepoName/branches/$Ref" }
         'Zip'    { return "https://github.com/$script:RepoOwner/$script:RepoName/archive/$Ref.zip" }
     }
@@ -347,7 +349,7 @@ function Submit-UpdateReport {
         [string]$Endpoint,
         [Parameter(Mandatory)][string]$OutboxDir,
         [Parameter(Mandatory)][datetime]$Now,
-        [scriptblock]$Sender = { param($Url, $Json) Invoke-RestMethod -Uri $Url -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -ContentType 'application/json; charset=utf-8' -UseBasicParsing | Out-Null }
+        [scriptblock]$Sender = { param($Url, $Json) Invoke-RestMethod -Uri $Url -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -ContentType 'application/json; charset=utf-8' -UseBasicParsing -TimeoutSec 15 | Out-Null }
     )
     if (-not $Endpoint) {
         return @{ Sent = $false; Reason = 'no-endpoint'; Path = (Save-ReportToOutbox -Report $Report -OutboxDir $OutboxDir -Now $Now) }
@@ -358,6 +360,81 @@ function Submit-UpdateReport {
     } catch {
         return @{ Sent = $false; Reason = "send-failed: $($_.Exception.Message)"; Path = (Save-ReportToOutbox -Report $Report -OutboxDir $OutboxDir -Now $Now) }
     }
+}
+
+# Where to send reports: config.json's reportUrl when set (manual override), otherwise
+# the report server on the tailnet over tailscale serve HTTPS. $null when it cannot be
+# worked out (no server host / no MagicDNS suffix); the caller then keeps the outbox.
+function Get-ReportUrl {
+    param($Config, [string]$ServerHost, [string]$DnsSuffix)
+    if ($Config -and $Config.reportUrl) { return [string]$Config.reportUrl }
+    if (-not $ServerHost -or -not $DnsSuffix) { return $null }
+    return 'https://{0}.{1}/api/report' -f $ServerHost.ToLowerInvariant(), $DnsSuffix.Trim().Trim('.')
+}
+
+# Host names become file names and DNS labels: letters, digits and hyphens only, 1-63
+# characters, and not a Windows reserved device name (CON, NUL, COM1 ...). \A...\z because
+# `$` would also match before a trailing newline.
+function Test-FleetHostName([string]$Name) {
+    if ($Name -notmatch '\A[A-Za-z0-9-]{1,63}\z') { return $false }
+    if ($Name -match '\A(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\z') { return $false }
+    return $true
+}
+
+# HTTP status carried by a send failure (Invoke-RestMethod: Exception.Response.StatusCode),
+# or $null for network errors / anything without a response.
+function Get-SendFailureStatus($ErrorRecord) {
+    $ex = if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ErrorRecord.Exception } else { $ErrorRecord }
+    if ($null -eq $ex -or $null -eq $ex.PSObject.Properties['Response'] -or $null -eq $ex.Response) { return $null }
+    try { return [int]$ex.Response.StatusCode } catch { return $null }
+}
+
+# Only these answers mean "this file will never be accepted" (bad request, too large,
+# unprocessable). Anything else (404, 403, 408, 429, 5xx, no response) is retried next run.
+function Test-RejectedStatus($Status) {
+    return ($null -ne $Status -and @(400, 413, 415, 422) -contains [int]$Status)
+}
+
+# Resends outbox reports oldest first (the file name ends with a sortable timestamp).
+# A sent file is deleted. A 400/413/415/422 answer means the server will never accept that file, so
+# it is moved to outbox\rejected\ and the run goes on; a network error or any other status stops the
+# run so order is kept and an unreachable server is not tried once per file.
+# Returns @{ Sent; Rejected; Remaining; Warnings }.
+function Submit-OutboxReports {
+    param(
+        [Parameter(Mandatory)][string]$OutboxDir,
+        [Parameter(Mandatory)][string]$Endpoint,
+        [scriptblock]$Sender = { param($Url, $Json) Invoke-RestMethod -Uri $Url -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -ContentType 'application/json; charset=utf-8' -UseBasicParsing -TimeoutSec 15 | Out-Null }
+    )
+    $sent = 0; $rejected = 0; $warnings = @()
+    if (-not (Test-Path -LiteralPath $OutboxDir)) { return @{ Sent = 0; Rejected = 0; Remaining = 0; Warnings = @() } }
+    $files = @(Get-ChildItem -LiteralPath $OutboxDir -Filter '*.json' -File | Sort-Object { $_.Name -replace '^.*-(\d{8}T\d{6})\.json$', '$1' }, Name)
+    $stopped = $false
+    foreach ($f in $files) {
+        $ok = $false
+        try {
+            & $Sender $Endpoint (Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8)
+            $ok = $true
+        } catch {
+            $status = Get-SendFailureStatus $_
+            if (-not (Test-RejectedStatus $status)) { $stopped = $true; break }
+            try {
+                $rejectedDir = Join-Path $OutboxDir 'rejected'
+                New-Item -ItemType Directory -Force -Path $rejectedDir | Out-Null
+                Move-Item -LiteralPath $f.FullName -Destination (Join-Path $rejectedDir $f.Name) -Force
+                $rejected++
+            } catch {
+                $warnings += "could not move $($f.Name) to rejected: $($_.Exception.Message)"
+                $stopped = $true; break
+            }
+        }
+        if ($ok) {
+            # Already delivered: a failed delete only means a harmless resend next time.
+            try { Remove-Item -LiteralPath $f.FullName -Force } catch { $warnings += "sent but could not delete $($f.Name): $($_.Exception.Message)" }
+            $sent++
+        }
+    }
+    return @{ Sent = $sent; Rejected = $rejected; Remaining = $files.Count - $sent - $rejected; Warnings = @($warnings) }
 }
 
 # --- Logs ---
@@ -528,4 +605,4 @@ Export-ModuleMember -Function Get-FleetUrl, Get-ZipRootName, Test-CommitSha, Get
     Test-ApplyNeeded, ConvertTo-DateTimeOrNull, Format-IsoTime, Read-UpdaterState, Save-UpdaterState, Write-Utf8File,
     ConvertFrom-WingetExport, ConvertFrom-ChocoList, ConvertFrom-NpmList, ConvertFrom-UvToolList, ConvertFrom-CargoInstallList,
     Get-ExpectedPackages, Get-AppInstallStatus, New-UpdateReport, New-Failure, ConvertTo-ReportJson,
-    Save-ReportToOutbox, Submit-UpdateReport, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock, Get-SetupStatus
+    Save-ReportToOutbox, Submit-UpdateReport, Get-ReportUrl, Test-FleetHostName, Get-SendFailureStatus, Test-RejectedStatus, Submit-OutboxReports, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock, Get-SetupStatus
