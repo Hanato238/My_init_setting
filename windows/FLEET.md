@@ -153,8 +153,42 @@
 - 画面は GitHub を見ない（開くたびに API を使わないため）。「最新にする」で手元のコピーを更新してから「1. 確認」を押す。
 - フェーズ6のうち、ホスト名の選択と USB からの導入はまだ。`Setup.cmd` はその入口にもなる。
 
+## 決定の追記（既にある別のものを消して入れ直す）
+- 画面に「既存を消して入れ直す」と「台帳にないアプリ」を足した。破壊的な処理はどちらも、対象を一覧にした確認ダイアログ（DryRun も選べる）と、もう一度の Yes/No のあとにだけ走る。
+  実行は `windows/updater/Remove-OldSetup.ps1`（子プロセス）。何を消すかの判定は `UpdaterCore.psm1` の純粋関数（`Get-OldSetupPlan`・`Get-PackageConflicts`・`Get-UnmanagedPackages`）に置き、Pester（`tests/ReplaceSetup.Tests.ps1`）で確かめる。
+- 1. このセットアップ一式の以前の版（`Get-OldSetupPlan`）。消すのは、このセットアップが自分で作る決まった場所だけ（ディスク全体からクローンを探すことはしない）。
+  - `\PCManagement\` のタスクは全部消す（MachineUpdate / UserUpdate は直後の `Register-Updater.ps1 -RunNow` がこのフォルダの版で登録し直す）。ただし `FleetServer` は、このフォルダの `fleet/server.json` の host の PC では残す（適用のたびにマシン段が最新にする。止めるとダッシュボードが落ちる）。
+  - `bin\` は今の版のファイル名（updater の4つ、server host なら server の3つと `www\`）以外を消す。今の版のファイルは消さずに上書きする。
+  - `repo\` は state.json の appliedSha のスナップショットだけ残す（ユーザー段と管理サーバーがそこから動く。強制の適用が新しいものを落とすまでの間に壊れないように）。`tmp\`・`winget-export.json` は途中で止まった実行の残りなので消す。
+  - 残す: `logs\`・`outbox\`（未送信のレポート）・`server\`（受け取ったレポート）・`config.json`（手で決めた送り先）・`state.json`（ロール。lending の判定に使い、強制の適用で書き直される）・`update.lock`・`force-next-run`、ユーザー段の `%LOCALAPPDATA%\PCManagement\`。
+    `user-state.json` を消すとユーザー段の初回処理（デスクトップのショートカット全削除など）がもう一度走るので残す。
+  - 旧来の Start-Setup.ps1 の残りは、コードにある `%LOCALAPPDATA%\MyInitSetting\install-profile.txt`・`installed-manifest.json`（空になればフォルダも）と、iex 実行が落とす `%TEMP%\My_init_setting\`・`.zip`。
+    旧来の方式はタスクを作らないので、消すタスクは無い。いま動いているコピー（Setup.cmd のフォルダ）とそれを含むフォルダは消さない。
+  - マシン段の実行中（`update.lock` が開けない）は何も消さない。
+  - 入れ直すのは `Register-Updater.ps1 -RunNow` なので、アプリと設定は（これまでどおり）台帳の ring のコミットが入る。このフォルダの版になるのは bin\ とタスクの登録で、マシン段が適用のたびに ring の版で置き換える。
+- 2. 台帳のアプリの別の入れ方（`Get-PackageConflicts`）。表示名やあいまいな一致では判定しない。`fleet/packages/equivalents.json` に「同じアプリの別の入れ方」を ID で並べ、在庫（winget export・choco list・npm ls -g・uv tool list・cargo install --list）と完全一致（大文字小文字は無視）したものだけを対象にする。
+  - choco / npm / uv / cargo は自分で入れたものを記録しているので、そこで見つかれば対象にする。winget は choco や手動のインストーラーが入れたものも「アプリと機能」から同じ ID で出すため、winget だけで見つかったものは、台帳の方法で見えていないときだけ対象にする（見えているときは同じものの可能性があり「触らないもの」に出す）。同じマネージャーの別 ID（choco の本体と `.install`）も同じ扱い。
+  - 台帳自身に載っている ID は対象にしない。Store（msstore）の ID も表に書ける。winget の machine / user スコープの違いは在庫から分からないので見ない。
+  - 一覧は最初からチェック済みで、外せる。アンインストールは各マネージャーの通常の uninstall（`winget uninstall -e --id --silent`、`choco uninstall -y`、`npm uninstall -g`、`uv tool uninstall`、`cargo uninstall`）。
+- 3. 台帳にないアプリ（`Get-UnmanagedPackages`）。Windows の「アプリと機能」全部は数百件になり、ドライバーやランタイムも混じるので出さない。範囲はパッケージマネージャーが ID で把握しているもの（winget の winget ソース・choco・npm -g・uv tool・cargo）に限る。
+  ただし winget の在庫は winget が入れたものに限らない（ID が付けばほかの方法で入れたものも出る）。そのため一覧は最初どれもチェックせず、チェックしたものだけ消す。
+  出さないもの: 台帳のアプリとその equivalents、台帳の choco パッケージの `.install` / `.portable`、msstore ソース（標準・OEM の Store アプリ）、ランタイムと Windows の部品（VC++・VCLibs・UI.Xaml・.NET・WindowsAppRuntime・Edge / WebView2・App Installer・OneDrive・Windows Terminal・Visual Studio）、パッケージマネージャー本体（chocolatey・npm・corepack）、choco の依存（KB*・vcredist*・dotnet*・netfx*）、このセットアップが台帳の外で入れるもの（Office・WSL・Ubuntu）。
+
 ## 決定の追記（Orca を全 PC に入れる）
 - Orca（`StablyAI.Orca`）は electron-builder の one-click・ユーザー単位のインストーラーで、`%LOCALAPPDATA%\Programs\orca` に入る。全ユーザー向け（`/allusers`）には入れられない。
 - そのため SYSTEM のマシン段では入れず、パッケージ一覧に `wingetUser` キーを足して、ユーザー段が `winget install --scope user` で入れる。`base.json` に置くので、private / remote のどのユーザーにも入る。
 - lending はユーザー段が無いので入らない（入れるなら、lending にユーザー段を足すか、利用者が自分で入れる）。
 - マシン段のレポート（SYSTEM の winget）には本人のアプリが出ないため、ダッシュボードは `wingetUser` の導入済みを照合しない（npm 等と同じ扱い）。
+
+## 決定の追記（フェーズ3・管理サーバー）
+- サーバー機は `fleet/server.json`（`{ "host": "WSB3-REMOTE", "port": 8080 }`）で指定する。hosts.json の形は変えていない。各 PC は main から読む。
+- 本体は `windows/fleet-server/`。`FleetServerCore.psm1`（検証・ルーティング・設定。Pester 対象）、`Start-FleetServer.ps1`（HttpListener）、`Register-FleetServer.ps1`（タスク `\PCManagement\FleetServer` と `tailscale serve`）。
+  server.json の host のマシン段が、適用のたびでなく実行のたびに `Register-FleetServer.ps1` を呼び、bin と www を最新にする。
+- API（`http://localhost:<port>/`、外へは `tailscale serve` の HTTPS 443）:
+  - `GET /` ダッシュボード（`<!doctype html>` を付けて返す）、`GET /config.json`（GitHub raw の fleetBase・branchesApi・`reportsUrl: "api/reports"`・staleHours）
+  - `GET /api/reports` → `{ generatedAt, reports: [...] }`、`POST /api/report` → レポート 1 件（上限 1 MB）。host 名は `^[A-Za-z0-9-]{1,63}$`、appliedSha は 40 桁 hex か空。台帳に無い host も保存する（画面が「台帳に未登録」と出す）。
+  - 保存先は `C:\ProgramData\PCManagement\server\reports\<host>.json`（Git の外）。ログは `logs\fleet-server-YYYYMMDD.log`。
+- 送り先は `https://<host小文字>.<MagicDNS 接尾辞>/api/report`。`config.json` の `reportUrl` があればそれを優先する。送れなかったレポートは outbox に溜め、次のマシン段が古い順に再送する。
+- 前提: 送り先の `<host小文字>.<MagicDNS 接尾辞>` は、サーバー機の Tailscale のノード名が Windows のホスト名と同じであることを前提にする（改名や重複で `-1` が付くと届かない。そのときは config.json の `reportUrl` で固定する）。
+- 手動手順（1回だけ）: tailnet の管理画面（Admin console > DNS）で MagicDNS と HTTPS 証明書を有効にする。無効のままだと `tailscale serve` が失敗し、レポートの failures に `fleet-server` として出る。
+- まだ入れていないもの: 送信元の認証（`tailscale whois` 照合。フェーズ7）、lending の tailnet 越しの送信。`fleet/roles.json`・`fleet/lgpo/` が無いので、画面はその部分を「見つからない」と表示する。

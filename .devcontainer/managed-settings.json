@@ -4,9 +4,15 @@
   "allowManagedHooksOnly": true,
   "allowManagedMcpServersOnly": true,
   "allowedMcpServers": [
-    { "serverName": "github" }
+    { "serverName": "filesystem" },
+    { "serverName": "memory" },
+    { "serverName": "sequential-thinking" },
+    { "serverName": "fetch" },
+    { "serverName": "github" },
+    { "serverName": "todoist" },
+    { "serverName": "agy-bridge" }
   ],
-  "enabledMcpjsonServers": ["github"],
+  "enabledMcpjsonServers": ["filesystem", "memory", "sequential-thinking", "fetch", "github", "todoist", "agy-bridge"],
   "permissions": {
     "disableBypassPermissionsMode": "disable",
     "deny": [
@@ -58,7 +64,8 @@
         { "name": "GITHUB_PERSONAL_ACCESS_TOKEN", "mode": "deny" },
         { "name": "ANTHROPIC_API_KEY", "mode": "deny" },
         { "name": "ANTIGRAVITY_API_KEY", "mode": "deny" },
-        { "name": "GH_TOKEN", "mode": "deny" }
+        { "name": "GH_TOKEN", "mode": "deny" },
+        { "name": "TODOIST_API_KEY", "mode": "deny" }
       ]
     }
   }

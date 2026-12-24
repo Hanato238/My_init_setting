@@ -10,7 +10,9 @@
          - Install-Apps.ps1 -Scope Machine（winget / choco / local）
          - Set-WindowsSettings.ps1 -Part Machine（Windows の機能の有効化）
          - remote なら Set-ServerMode.ps1（sshd が無ければ入れる）
-    4. レポート JSON を作り、送信先が未設定か送れなければ outbox\ に溜める（送信はフェーズ3）
+    4. レポート JSON を作って管理サーバー（fleet/server.json の host）へ送る。送る前に outbox\ の未送信分を古い順に再送し、
+       送り先が決まらないか送れなければ outbox\ に溜める
+       自分が管理サーバーの host なら、適用後に Register-FleetServer.ps1 でサーバー（タスク・ダッシュボード）を最新にする
     PowerShell・Windows 標準機能・winget / choco だけで動く。LLM（AI）は使わない。
 .PARAMETER DryRun
     何も変更しない。GitHub は読むが、zip は取らずにこのスクリプトがあるリポジトリのコピーで
@@ -23,8 +25,8 @@
       repo\<sha>\ 適用したコミットの展開先（今回と前回の2つを残す）
       bin\        タスクが起動するこのスクリプトのコピー（適用のたびに更新）
       logs\       update-YYYYMMDD.log（30日で削除）
-      outbox\     未送信のレポート
-      config.json { "reportUrl": "" }（フェーズ3で送信先を書く）
+      outbox\     未送信のレポート（次回の実行で再送する）
+      config.json { "reportUrl": "" }（任意。書くと送り先をこれに固定する。空なら server.json の host の tailnet URL）
       force-next-run  あれば次の1回だけ -Force 扱い（Start-Setup.ps1 -Update が置く）
     Windows PowerShell 5.1 で動くように書いている。
 #>
@@ -102,6 +104,26 @@ function Get-WingetPath {
     $found = Get-ChildItem -Path "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
         Sort-Object FullName | Select-Object -Last 1
     if ($found) { return $found.FullName }
+    return $null
+}
+
+# tailscale.exe is not always on SYSTEM's PATH; same lookup as the setup scripts.
+function Get-TailscaleExe {
+    $cmd = Get-Command tailscale -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    if (-not $onWindows) { return $null }
+    $exe = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+    if (Test-Path -LiteralPath $exe) { return $exe }
+    return $null
+}
+
+# MagicDNS suffix of the tailnet (e.g. tail1234.ts.net), or $null when Tailscale is not up.
+function Get-MagicDnsSuffix {
+    $exe = Get-TailscaleExe
+    if (-not $exe) { return $null }
+    $json = (& $exe status --json 2>$null) -join "`n"
+    $suffix = [string](($json | ConvertFrom-Json).MagicDNSSuffix)
+    if ($suffix) { return $suffix }
     return $null
 }
 
@@ -216,6 +238,20 @@ try {
     } catch {
         Add-Failure 'hosts' "Could not read fleet/hosts.json: $($_.Exception.Message)"
     }
+    # fleet/server.json: which host runs the report server (always read from main, like hosts.json).
+    $server = $null
+    try {
+        $serverJson = (Invoke-WebRequest -Uri (Get-FleetUrl Server) -UseBasicParsing).Content
+        if ($serverJson -is [byte[]]) { $serverJson = [Text.Encoding]::UTF8.GetString($serverJson) }
+        $server = $serverJson | ConvertFrom-Json
+        if (-not (Test-FleetHostName ([string]$server.host))) { throw "invalid host '$($server.host)'" }
+        if (-not $server.port) { $server | Add-Member -NotePropertyName port -NotePropertyValue 8080 -Force }
+        if ([int]$server.port -lt 1 -or [int]$server.port -gt 65535) { throw "invalid port '$($server.port)'" }
+    } catch {
+        $server = $null
+        Add-Failure 'server' "Could not read fleet/server.json: $($_.Exception.Message)"
+    }
+
     # Report with the last known entry when the ledger could not be read.
     $reportEntry = $entry
     if (-not $reportEntry -and $state -and $state.role -and -not $registered) {
@@ -289,6 +325,23 @@ try {
         }
     }
 
+    # 3b. Report server: only the host named in server.json. Runs every time (not only on apply)
+    #     so the task, bin\ and the dashboard follow the applied commit; a failure is only reported.
+    if ($server -and $HostName -ieq [string]$server.host) {
+        $serverRepoDir = $null
+        if ($DryRun) { $serverRepoDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
+        else {
+            $cur = Read-UpdaterState $statePath
+            if ($cur -and $cur.repoDir -and (Test-Path -LiteralPath $cur.repoDir)) { $serverRepoDir = [string]$cur.repoDir }
+        }
+        $registerServer = if ($serverRepoDir) { Join-Path $serverRepoDir 'windows\fleet-server\Register-FleetServer.ps1' } else { $null }
+        if ($registerServer -and (Test-Path -LiteralPath $registerServer)) {
+            Invoke-ScriptStep 'fleet-server' $registerServer @{ Port = [int]$server.port; DryRun = [bool]$DryRun }
+        } else {
+            Add-Failure 'fleet-server' 'Register-FleetServer.ps1 not found in the applied snapshot; skipped'
+        }
+    }
+
     # 4. Report
     $winget = @(); $choco = @()
     try { $winget = Get-InstalledWinget (Get-WingetPath) } catch { Add-Failure 'inventory:winget' $_.Exception.Message }
@@ -303,9 +356,21 @@ try {
         Write-Log '[DRY RUN] Report (not saved):'
         Write-Host (ConvertTo-ReportJson $report)
     } else {
-        $endpoint = ''
+        # config.json's reportUrl wins; otherwise https://<server host>.<MagicDNS suffix>/api/report.
         $config = Read-UpdaterState $configPath
-        if ($config -and $config.reportUrl) { $endpoint = [string]$config.reportUrl }
+        $dnsSuffix = $null
+        if (-not ($config -and $config.reportUrl) -and $server) {
+            try { $dnsSuffix = Get-MagicDnsSuffix } catch { Write-Log "Could not get the MagicDNS suffix: $($_.Exception.Message)" }
+        }
+        $endpoint = Get-ReportUrl -Config $config -ServerHost $(if ($server) { [string]$server.host } else { '' }) -DnsSuffix $dnsSuffix
+        if (-not $endpoint) { $endpoint = '' }
+
+        # Resend what an earlier run could not deliver, oldest first, before the new report.
+        if ($endpoint) {
+            $resend = Submit-OutboxReports -OutboxDir $outboxDir -Endpoint $endpoint
+            if ($resend.Sent -or $resend.Rejected -or $resend.Remaining) { Write-Log "Outbox: resent $($resend.Sent), rejected by server $($resend.Rejected) (moved to outbox\rejected), $($resend.Remaining) still waiting" }
+            foreach ($w in $resend.Warnings) { Write-Log "Outbox: $w" }
+        }
         $result = Submit-UpdateReport -Report $report -Endpoint $endpoint -OutboxDir $outboxDir -Now (Get-Date)
         if ($result.Sent) { Write-Log "Report sent to $endpoint" } else { Write-Log "Report kept in outbox ($($result.Reason)): $($result.Path)" }
     }

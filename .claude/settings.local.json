@@ -15,32 +15,8 @@
     "memory",
     "sequential-thinking",
     "fetch",
-    "git",
-    "drawio",
-    "playwright",
-    "browser",
     "github",
-    "google-workspace",
     "todoist",
-    "figma",
-    "huggingface",
-    "perplexity",
-    "amazon-seller",
-    "keepa",
-    "aws-iam",
-    "google-maps",
-    "observability",
-    "markitdown",
-    "notebooklm-mcp",
-    "openevidence",
-    "desktop-commander",
-    "serena",
-    "clasp",
-    "youtube",
-    "gws",
-    "agy-mcp"
-  ],
-  "disabledMcpjsonServers": [
     "agy-bridge"
   ]
 }

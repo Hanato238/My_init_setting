@@ -67,6 +67,8 @@ services:
       - ..:/workspace
       - .:/workspace/.devcontainer:ro
       - ../.mcp.json:/workspace/.mcp.json:ro
+      # agy の MCP。.mcp.json と同じく workspace の .container/mcp/render.mjs が生成する（コンテナでは書かせない）。
+      - ../.agents/mcp_config.json:/workspace/.agents/mcp_config.json:ro
       - ../.claude/settings.json:/workspace/.claude/settings.json:ro
       - ../.claude/settings.local.json:/workspace/.claude/settings.local.json:ro
       - ./managed-settings.json:/etc/claude-code/managed-settings.json:ro
@@ -74,6 +76,7 @@ services:
       - GITHUB_MCP_PAT=${GITHUB_MCP_PAT_MY_INIT_SETTING}
       # gh（Orca のタスク表示）も github MCP と同じ PAT を使う。
       - GH_TOKEN=${GITHUB_MCP_PAT_MY_INIT_SETTING}
+      - TODOIST_API_KEY              # todoist MCP
 
 # extends ではトップレベルの volumes が継承されないため必須。
 volumes:

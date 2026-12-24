@@ -10,7 +10,8 @@
 | `Invoke-UserUpdate.ps1` | ユーザー段。ログオン時に本人の権限で。private / remote のみ（lending では何もしない） |
 | `Register-Updater.ps1` | 2つのタスクの登録（冪等）と `-Unregister`。`-RunNow` で両方の段を今すぐ流す（新しい PC の初回セットアップの入口） |
 | `../ui/Show-SetupWindow.ps1` | セットアップの画面。リポジトリ直下の `Setup.cmd` から開く。状態の表示と、上の各スクリプトを呼ぶボタンだけ |
-| `UpdaterCore.psm1` | 判断ロジック（適用要否・未登録判定・レポート・outbox・ログ・ロック）。Windows に依存しない |
+| `UpdaterCore.psm1` | 判断ロジック（適用要否・未登録判定・レポート・送信先・outbox の再送・ログ・ロック）。Windows に依存しない |
+| `../fleet-server/` | 管理サーバー（レポートの受信・保存とダッシュボードの配信）。`Register-FleetServer.ps1` を server.json の host のマシン段が呼ぶ |
 | `../tests/` | `UpdaterCore.psm1` / `Set-Aliases.ps1` などの Pester テスト（画面の状態表示 `Get-SetupStatus` も含む） |
 
 ## 動き
@@ -27,7 +28,9 @@
    - `Install-Apps.ps1 -Role <role> -Tags <tags> -Scope Machine -Update -IncludeLocalApps`（winget / choco / local）
    - `Set-WindowsSettings.ps1 -Part Machine`（Windows の機能の有効化）
    - remote なら `Set-ServerMode.ps1 -Mode On`（sshd が無ければ Windows の追加機能として入れる）
-5. レポート（`fleet/dashboard/sample/reports.json` の1件と同じ形）を作る。送信先が未設定か送れなければ `outbox\` に溜める（送信はフェーズ3）
+5. 自分が `fleet/server.json` の host なら、`windows/fleet-server/Register-FleetServer.ps1` を実行して管理サーバー（タスク・ダッシュボード）を最新にする（適用の有無に関係なく毎回。失敗はレポートの failures に載せるだけで止めない）
+6. レポート（`fleet/dashboard/sample/reports.json` の1件と同じ形）を作って管理サーバーへ送る。送り先は `config.json` の `reportUrl`、無ければ `https://<server.json の host 小文字>.<MagicDNS 接尾辞>/api/report`（接尾辞は `tailscale status --json` の `MagicDNSSuffix`）。Tailscale のノード名が Windows のホスト名と同じであることが前提（改名・重複で `-1` が付くと届かない。そのときは `reportUrl` で固定する）。
+   送る前に `outbox\` の未送信分を古い順に再送し、成功したものは消す（途中で失敗したらそこで止める）。送り先が決まらないか送れなければ、新しいレポートも `outbox\` に溜めて次回に回す
 
 **ユーザー段**（`Invoke-UserUpdate.ps1`）: マシン段が最後に適用したコミットを使い、
 `Install-Apps.ps1 -Scope User -Update`（`wingetUser` の winget アプリを `--scope user` で、npm / uv / cargo、PowerShell モジュール。Node 22 が無ければ入れる）、
@@ -61,6 +64,8 @@ Git でこのリポジトリを clone 済み（無ければ main の zip を展�
 | リモートSSH設定（private） | `windows\tools\Set-OrcaClient.ps1`（Tailnet IP `100.x.y.z` で `Host remote` を設定〔既存 `winhost` も移行〕し、`ProxyJump remote` の `orca-containers.conf` 自動同期タスクを登録。winhost 経由の古いコンテナ設定は削除。Orca の既存 SSH ターゲットは更新されないので Orca で削除・再追加） | private PC から remote 機の devcontainer へ接続したいとき（Tailscale・公開鍵登録後に 1 回） |
 | デスクトップ整理・workspace | `Start-Setup.ps1 -WindowsSettings -Workspace`（ショートカット全削除・黒単色壁紙・BGInfo 適用＆自動起動・workspace 作成） | ユーザー段の初回が流れなかった PC、または壁紙・BGInfo を再適用したいとき |
 | アプリ再確認 | `winget` / `choco` / `npm` / `uv` / `cargo` の導入状況を再取得 | 左欄のアプリ一覧を更新したいとき |
+| 既存を消して入れ直す | `Remove-OldSetup.ps1 -SetupFiles -Uninstall ...` → 続けて「2」と同じ `Register-Updater.ps1 -RunNow` | 以前の版・別の版のセットアップや、台帳と違う方法で入れたアプリがある PC をやり直したいとき |
+| 台帳にないアプリ | 台帳にないアプリを一覧し、チェックしたものだけ `Remove-OldSetup.ps1 -Uninstall ...` | 台帳の外のアプリを整理したいとき（自動では消さない） |
 | ログのフォルダを開く | `C:\ProgramData\PCManagement\logs` | 失敗したとき |
 
 - 画面下部には「セットアップ・ログ」タブ（左欄に全対象アプリの導入状況 `済`/`未`・バージョン、右欄に実行ログ）と「ボタンの説明・手順」タブがあり、各ボタンへのマウスオーバーでも 1 行説明が表示される。
@@ -69,6 +74,29 @@ Git でこのリポジトリを clone 済み（無ければ main の zip を展�
 - 終わると、終了コードとログの `failures=N` から、緑（完了）か赤（失敗）の一行が出る。赤なら、ログの `FAILED` の行を見る。
 - 画面を閉じても、始めた処理は裏で続く。
 - 「デスクトップ整理・workspace」は、以前に自動更新を動かしたことがあって `%LOCALAPPDATA%\PCManagement\user-state.json` が残っている PC 向け。そういう PC では、ユーザー段の初回だけの処理が流れないため。
+
+### 既にある別のものを消して入れ直す
+
+以前の版・別の版のセットアップが残っている PC や、台帳のアプリを手動・Store・choco など別の方法で入れてある PC は、
+「既存を消して入れ直す」を押す。確認ダイアログに消すものが出るので、見てから「消して入れ直す」（または「確認だけ（DryRun）」）を押す。
+
+- 消す: `\PCManagement\` のタスク（直後に登録し直す。`FleetServer` は server.json の host でない PC だけ）、
+  `C:\ProgramData\PCManagement\` の `bin\` の今の版にないファイル・`repo\` の適用中でないスナップショット・`tmp\`・`winget-export.json`、
+  旧来の Start-Setup.ps1 の `%LOCALAPPDATA%\MyInitSetting\`（`install-profile.txt`・`installed-manifest.json`）と `%TEMP%\My_init_setting\`
+- 残す: `logs\`・`outbox\`・`server\`・`config.json`・`state.json`、`%LOCALAPPDATA%\PCManagement\`（ユーザー段のログと状態）
+- アプリ: 台帳のアプリが `fleet/packages/equivalents.json` に並べた別の入れ方（別のマネージャー・別の winget ID・Store）で
+  ID の完全一致で見つかったら一覧に出る（最初からチェック済み。外せる）。チェックしたものをアンインストールしてから「2」を流し、台帳の方法で入れ直す。
+  見つからないアプリを足すときは equivalents.json にグループを足す。
+- 「台帳にないアプリ」は別のボタン。`winget` / `choco` / `npm -g` / `uv tool` / `cargo` にあって台帳にないものが出る（チェックなし）。
+  チェックしたものだけ消す。ランタイム（VC++・.NET 等）・Edge・Store アプリ・パッケージマネージャー本体・Office・WSL は出さない。
+
+コマンドでは（管理者の PowerShell）:
+
+```powershell
+.\windows\updater\Remove-OldSetup.ps1 -SetupFiles -DryRun                 # 以前の版の残りで消すものを見る
+.\windows\updater\Remove-OldSetup.ps1 -SetupFiles                         # 消す（このあと Register-Updater.ps1 -RunNow）
+.\windows\updater\Remove-OldSetup.ps1 -Uninstall 'choco|googlechrome'     # 指定したアプリを消す（manager|id）
+```
 
 ### コマンドで
 
@@ -108,8 +136,8 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 | `C:\ProgramData\PCManagement\repo\<sha>\` | 適用したコミット（今回と前回の2つを残す） |
 | `C:\ProgramData\PCManagement\bin\` | タスクが起動するスクリプトのコピー（適用のたびに更新） |
 | `C:\ProgramData\PCManagement\logs\update-YYYYMMDD.log` | マシン段のログ（30日で削除） |
-| `C:\ProgramData\PCManagement\outbox\` | 未送信のレポート |
-| `C:\ProgramData\PCManagement\config.json` | `{ "reportUrl": "" }`（フェーズ3で送信先を書く。無ければ outbox に溜める） |
+| `C:\ProgramData\PCManagement\outbox\` | 未送信のレポート（次回のマシン段が古い順に再送して消す） |
+| `C:\ProgramData\PCManagement\config.json` | 任意。`{ "reportUrl": "https://..." }` を書くと送り先をそれに固定する。無ければ server.json の host の tailnet URL |
 | `%LOCALAPPDATA%\PCManagement\logs\user-update-YYYYMMDD.log` | ユーザー段のログ（30日で削除） |
 | `%LOCALAPPDATA%\PCManagement\user-state.json` | ユーザー段の前回実行 |
 

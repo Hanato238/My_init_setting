@@ -16,12 +16,14 @@ $script:RepoName  = 'My_init_setting'
 
 function Get-FleetUrl {
     param(
-        [Parameter(Mandatory)][ValidateSet('Hosts', 'Branch', 'Zip')][string]$Kind,
+        [Parameter(Mandatory)][ValidateSet('Hosts', 'Server', 'Branch', 'Zip')][string]$Kind,
         [string]$Ref = 'main'
     )
     switch ($Kind) {
         # hosts.json always comes from main, whatever ring the host follows.
         'Hosts'  { return "https://raw.githubusercontent.com/$script:RepoOwner/$script:RepoName/main/fleet/hosts.json" }
+        # server.json (which host runs the dashboard / report server) also always comes from main.
+        'Server' { return "https://raw.githubusercontent.com/$script:RepoOwner/$script:RepoName/main/fleet/server.json" }
         'Branch' { return "https://api.github.com/repos/$script:RepoOwner/$script:RepoName/branches/$Ref" }
         'Zip'    { return "https://github.com/$script:RepoOwner/$script:RepoName/archive/$Ref.zip" }
     }
@@ -154,14 +156,19 @@ function Write-Utf8File([string]$Path, [string]$Text) {
 
 # --- Installed package lists (for the report) ---
 # `winget export --include-versions` JSON -> @(@{ id; version }).
-function ConvertFrom-WingetExport([string]$Json) {
+# -IncludeSource adds source (winget / msstore) for the setup window; the report keeps id / version only.
+function ConvertFrom-WingetExport([string]$Json, [switch]$IncludeSource) {
     $list = @()
     if (-not $Json) { return , $list }
     $data = $Json | ConvertFrom-Json
     foreach ($src in @($data.Sources)) {
+        $srcName = ''
+        if ($src -and $src.SourceDetails -and $src.SourceDetails.Name) { $srcName = [string]$src.SourceDetails.Name }
         foreach ($pkg in @($src.Packages)) {
             if ($pkg -and $pkg.PackageIdentifier) {
-                $list += [ordered]@{ id = [string]$pkg.PackageIdentifier; version = [string]$pkg.Version }
+                $item = [ordered]@{ id = [string]$pkg.PackageIdentifier; version = [string]$pkg.Version }
+                if ($IncludeSource) { $item.source = $srcName }
+                $list += $item
             }
         }
     }
@@ -347,7 +354,7 @@ function Submit-UpdateReport {
         [string]$Endpoint,
         [Parameter(Mandatory)][string]$OutboxDir,
         [Parameter(Mandatory)][datetime]$Now,
-        [scriptblock]$Sender = { param($Url, $Json) Invoke-RestMethod -Uri $Url -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -ContentType 'application/json; charset=utf-8' -UseBasicParsing | Out-Null }
+        [scriptblock]$Sender = { param($Url, $Json) Invoke-RestMethod -Uri $Url -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -ContentType 'application/json; charset=utf-8' -UseBasicParsing -TimeoutSec 15 | Out-Null }
     )
     if (-not $Endpoint) {
         return @{ Sent = $false; Reason = 'no-endpoint'; Path = (Save-ReportToOutbox -Report $Report -OutboxDir $OutboxDir -Now $Now) }
@@ -358,6 +365,81 @@ function Submit-UpdateReport {
     } catch {
         return @{ Sent = $false; Reason = "send-failed: $($_.Exception.Message)"; Path = (Save-ReportToOutbox -Report $Report -OutboxDir $OutboxDir -Now $Now) }
     }
+}
+
+# Where to send reports: config.json's reportUrl when set (manual override), otherwise
+# the report server on the tailnet over tailscale serve HTTPS. $null when it cannot be
+# worked out (no server host / no MagicDNS suffix); the caller then keeps the outbox.
+function Get-ReportUrl {
+    param($Config, [string]$ServerHost, [string]$DnsSuffix)
+    if ($Config -and $Config.reportUrl) { return [string]$Config.reportUrl }
+    if (-not $ServerHost -or -not $DnsSuffix) { return $null }
+    return 'https://{0}.{1}/api/report' -f $ServerHost.ToLowerInvariant(), $DnsSuffix.Trim().Trim('.')
+}
+
+# Host names become file names and DNS labels: letters, digits and hyphens only, 1-63
+# characters, and not a Windows reserved device name (CON, NUL, COM1 ...). \A...\z because
+# `$` would also match before a trailing newline.
+function Test-FleetHostName([string]$Name) {
+    if ($Name -notmatch '\A[A-Za-z0-9-]{1,63}\z') { return $false }
+    if ($Name -match '\A(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\z') { return $false }
+    return $true
+}
+
+# HTTP status carried by a send failure (Invoke-RestMethod: Exception.Response.StatusCode),
+# or $null for network errors / anything without a response.
+function Get-SendFailureStatus($ErrorRecord) {
+    $ex = if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ErrorRecord.Exception } else { $ErrorRecord }
+    if ($null -eq $ex -or $null -eq $ex.PSObject.Properties['Response'] -or $null -eq $ex.Response) { return $null }
+    try { return [int]$ex.Response.StatusCode } catch { return $null }
+}
+
+# Only these answers mean "this file will never be accepted" (bad request, too large,
+# unprocessable). Anything else (404, 403, 408, 429, 5xx, no response) is retried next run.
+function Test-RejectedStatus($Status) {
+    return ($null -ne $Status -and @(400, 413, 415, 422) -contains [int]$Status)
+}
+
+# Resends outbox reports oldest first (the file name ends with a sortable timestamp).
+# A sent file is deleted. A 400/413/415/422 answer means the server will never accept that file, so
+# it is moved to outbox\rejected\ and the run goes on; a network error or any other status stops the
+# run so order is kept and an unreachable server is not tried once per file.
+# Returns @{ Sent; Rejected; Remaining; Warnings }.
+function Submit-OutboxReports {
+    param(
+        [Parameter(Mandatory)][string]$OutboxDir,
+        [Parameter(Mandatory)][string]$Endpoint,
+        [scriptblock]$Sender = { param($Url, $Json) Invoke-RestMethod -Uri $Url -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -ContentType 'application/json; charset=utf-8' -UseBasicParsing -TimeoutSec 15 | Out-Null }
+    )
+    $sent = 0; $rejected = 0; $warnings = @()
+    if (-not (Test-Path -LiteralPath $OutboxDir)) { return @{ Sent = 0; Rejected = 0; Remaining = 0; Warnings = @() } }
+    $files = @(Get-ChildItem -LiteralPath $OutboxDir -Filter '*.json' -File | Sort-Object { $_.Name -replace '^.*-(\d{8}T\d{6})\.json$', '$1' }, Name)
+    $stopped = $false
+    foreach ($f in $files) {
+        $ok = $false
+        try {
+            & $Sender $Endpoint (Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8)
+            $ok = $true
+        } catch {
+            $status = Get-SendFailureStatus $_
+            if (-not (Test-RejectedStatus $status)) { $stopped = $true; break }
+            try {
+                $rejectedDir = Join-Path $OutboxDir 'rejected'
+                New-Item -ItemType Directory -Force -Path $rejectedDir | Out-Null
+                Move-Item -LiteralPath $f.FullName -Destination (Join-Path $rejectedDir $f.Name) -Force
+                $rejected++
+            } catch {
+                $warnings += "could not move $($f.Name) to rejected: $($_.Exception.Message)"
+                $stopped = $true; break
+            }
+        }
+        if ($ok) {
+            # Already delivered: a failed delete only means a harmless resend next time.
+            try { Remove-Item -LiteralPath $f.FullName -Force } catch { $warnings += "sent but could not delete $($f.Name): $($_.Exception.Message)" }
+            $sent++
+        }
+    }
+    return @{ Sent = $sent; Rejected = $rejected; Remaining = $files.Count - $sent - $rejected; Warnings = @($warnings) }
 }
 
 # --- Logs ---
@@ -523,9 +605,283 @@ function Get-SetupStatus {
     return @{ Lines = @($lines); Registered = $registered; Busy = $busy }
 }
 
+# --- Replacing what is already there (Remove-OldSetup.ps1 and the setup window) ---
+# "既存を消して入れ直す" has three parts; every decision is made here so it can be tested:
+#   1. Get-OldSetupPlan         an earlier / different copy of this setup (tasks, bin\, repo\, old Start-Setup files)
+#   2. Get-PackageConflicts     ledger apps that are on the PC by another way than the ledger says
+#   3. Get-UnmanagedPackages    apps not in the ledger, offered for removal only when the user ticks them
+# Matching is by exact package ID only (never by display name), so a look-alike is never removed.
+
+# Inventory a manager's packages show up in: wingetUser / msstore are listed by winget, local by choco.
+function Get-PackageBucket([string]$Manager) {
+    if ($Manager -in 'winget', 'wingetUser', 'msstore') { return 'winget' }
+    if ($Manager -in 'choco', 'local') { return 'choco' }
+    return $Manager
+}
+
+function Get-PackageKey([string]$Manager, [string]$Id) {
+    return '{0}|{1}' -f (Get-PackageBucket $Manager), $Id.ToLowerInvariant()
+}
+
+# @{ winget; choco; npm; uv; cargo } inventories -> @{ bucket = @{ lowercase id = package } }.
+function Get-InventoryLookup($Installed) {
+    $lookup = @{}
+    foreach ($bucket in 'winget', 'choco', 'npm', 'uv', 'cargo') {
+        $map = @{}
+        foreach ($pkg in @($Installed[$bucket])) {
+            if ($pkg -and $pkg.id) { $map[([string]$pkg.id).ToLowerInvariant()] = $pkg }
+        }
+        $lookup[$bucket] = $map
+    }
+    return $lookup
+}
+
+# fleet/packages/equivalents.json (parsed) -> @(group, ...), a group being @(@{ Manager; Id }, ...):
+# packages that are the same app under different managers / IDs. Keys starting with _ are comments.
+# Throws on an unknown manager, a group of fewer than two, or a package in two groups, so a typo
+# never decides what gets uninstalled.
+function ConvertFrom-PackageEquivalents($Data) {
+    $allowed = 'winget', 'msstore', 'choco', 'npm', 'uv', 'cargo'
+    $groups = @()
+    $seen = @{}
+    if ($null -eq $Data) { return , $groups }
+    foreach ($g in @($Data.groups)) {
+        if ($null -eq $g) { continue }
+        $members = @()
+        foreach ($p in $g.PSObject.Properties) {
+            if ($p.Name -like '_*') { continue }
+            if ($p.Name -notin $allowed) { throw "equivalents.json: unknown manager '$($p.Name)'" }
+            foreach ($id in @($p.Value | Where-Object { $_ })) {
+                $key = '{0}|{1}' -f $p.Name, ([string]$id).ToLowerInvariant()
+                if ($seen.ContainsKey($key)) { throw "equivalents.json: '$($p.Name) $id' is in more than one group" }
+                $seen[$key] = $true
+                $members += @{ Manager = [string]$p.Name; Id = [string]$id }
+            }
+        }
+        if ($members.Count -lt 2) { throw "equivalents.json: a group needs two or more packages ($(@($members | ForEach-Object { $_.Id }) -join ', '))" }
+        $groups += , $members
+    }
+    return , $groups
+}
+
+$script:LedgerManagers = 'winget', 'wingetUser', 'choco', 'local', 'npm', 'uv', 'cargo'
+
+# Part 2. Ledger apps found under another manager or ID listed with them in equivalents.json.
+#   $Expected     Get-ExpectedPackages result
+#   $Installed    @{ winget; choco; npm; uv; cargo } inventories (@(@{ id; version }))
+#   $Equivalents  ConvertFrom-PackageEquivalents result
+# choco / npm / uv / cargo keep their own record of what they installed, so a hit there always
+# counts. winget also lists apps that choco or a plain installer put there (it matches the Apps &
+# features entry), so a hit only in winget may be the ledger's own install: it counts only while
+# the ledger's way does not see the app. The same holds for two IDs of one manager (a choco
+# package and its .install dependency). Those cases go to Skipped and are left alone.
+# A package that is itself in the ledger is never a conflict.
+# Returns @{ Conflicts = @(@{ Manager; Id; Version; LedgerManager; LedgerId }); Skipped = @(... + Reason) }.
+function Get-PackageConflicts {
+    param([Parameter(Mandatory)]$Expected, [Parameter(Mandatory)]$Installed, $Equivalents = @())
+    $inv = Get-InventoryLookup $Installed
+    $ledger = @{}
+    foreach ($mgr in $script:LedgerManagers) {
+        foreach ($id in @($Expected[$mgr] | Where-Object { $_ })) { $ledger[(Get-PackageKey $mgr $id)] = $true }
+    }
+    $groupOf = @{}
+    foreach ($g in @($Equivalents)) {
+        foreach ($m in @($g)) { $groupOf[(Get-PackageKey $m.Manager $m.Id)] = $g }
+    }
+
+    $conflicts = New-Object System.Collections.ArrayList
+    $skipped   = New-Object System.Collections.ArrayList
+    $taken = @{}
+    foreach ($mgr in $script:LedgerManagers) {
+        foreach ($id in @($Expected[$mgr] | Where-Object { $_ })) {
+            $lkey = Get-PackageKey $mgr $id
+            if (-not $groupOf.ContainsKey($lkey)) { continue }
+            $lbucket = Get-PackageBucket $mgr
+            $ledgerSeen = $inv[$lbucket].ContainsKey(([string]$id).ToLowerInvariant())
+            foreach ($m in @($groupOf[$lkey])) {
+                $mkey = Get-PackageKey $m.Manager $m.Id
+                if ($mkey -eq $lkey -or $ledger.ContainsKey($mkey) -or $taken.ContainsKey($mkey)) { continue }
+                $mbucket = Get-PackageBucket $m.Manager
+                $pkg = $inv[$mbucket][$m.Id.ToLowerInvariant()]
+                if (-not $pkg) { continue }
+                $item = [ordered]@{
+                    Manager       = $m.Manager
+                    Id            = [string]$pkg.id
+                    Version       = [string]$pkg.version
+                    LedgerManager = $mgr
+                    LedgerId      = [string]$id
+                }
+                if ($ledgerSeen -and ($mbucket -eq 'winget' -or $mbucket -eq $lbucket)) {
+                    $item.Reason = '台帳の方法でも入っていると見えるため、同じものの可能性があり触りません'
+                    [void]$skipped.Add($item)
+                    continue
+                }
+                $taken[$mkey] = $true
+                [void]$conflicts.Add($item)
+            }
+        }
+    }
+    return @{ Conflicts = @($conflicts); Skipped = @($skipped) }
+}
+
+# Not offered in part 3: runtimes and Windows parts many apps depend on, the package managers
+# themselves, and what this setup installs outside the ledger (Office, WSL / Ubuntu).
+function Get-DefaultProtectedPackages {
+    return @{
+        winget = @('Microsoft.VCRedist.*', 'Microsoft.VCLibs*', 'Microsoft.UI.Xaml*', 'Microsoft.DotNet.*',
+                   'Microsoft.WindowsAppRuntime*', 'Microsoft.Edge', 'Microsoft.EdgeWebView2Runtime', 'Microsoft.AppInstaller',
+                   'Microsoft.DesktopAppInstaller', 'Microsoft.OneDrive', 'Microsoft.WindowsTerminal', 'Microsoft.Office',
+                   'Microsoft.WSL', 'Canonical.Ubuntu*', 'Microsoft.VisualStudio.*')
+        choco  = @('chocolatey', 'chocolatey-*', 'KB*', 'vcredist*', 'dotnet*', 'netfx*')
+        npm    = @('npm', 'corepack')
+        uv     = @()
+        cargo  = @()
+    }
+}
+
+# Part 3. Packages winget / choco / npm -g / uv tool / cargo list that the ledger does not name.
+# Left out: ledger apps and everything in their equivalents group (that is part 2), the choco
+# .install / .portable package behind a ledger choco package, winget entries from the msstore
+# source (built-in and OEM Store apps), and $Protected (wildcards per inventory, default above).
+# Returns @(@{ Manager; Id; Version }) sorted by manager and ID; nothing is ticked by default.
+function Get-UnmanagedPackages {
+    param([Parameter(Mandatory)]$Expected, [Parameter(Mandatory)]$Installed, $Equivalents = @(), $Protected = $null)
+    if ($null -eq $Protected) { $Protected = Get-DefaultProtectedPackages }
+    $known = @{}
+    foreach ($mgr in $script:LedgerManagers) {
+        foreach ($id in @($Expected[$mgr] | Where-Object { $_ })) {
+            $known[(Get-PackageKey $mgr $id)] = $true
+            if ((Get-PackageBucket $mgr) -eq 'choco') {
+                $known[(Get-PackageKey 'choco' "$id.install")] = $true
+                $known[(Get-PackageKey 'choco' "$id.portable")] = $true
+            }
+        }
+    }
+    foreach ($g in @($Equivalents)) {
+        $inLedger = @(@($g) | Where-Object { $known.ContainsKey((Get-PackageKey $_.Manager $_.Id)) }).Count -gt 0
+        if ($inLedger) { foreach ($m in @($g)) { $known[(Get-PackageKey $m.Manager $m.Id)] = $true } }
+    }
+
+    $list = New-Object System.Collections.ArrayList
+    foreach ($bucket in 'winget', 'choco', 'npm', 'uv', 'cargo') {
+        foreach ($pkg in @($Installed[$bucket])) {
+            if (-not $pkg -or -not $pkg.id) { continue }
+            $id = [string]$pkg.id
+            if ($known.ContainsKey((Get-PackageKey $bucket $id))) { continue }
+            if ($bucket -eq 'winget' -and [string]$pkg.source -eq 'msstore') { continue }
+            $isProtected = $false
+            foreach ($pattern in @($Protected[$bucket])) { if ($pattern -and $id -like $pattern) { $isProtected = $true; break } }
+            if ($isProtected) { continue }
+            [void]$list.Add([ordered]@{ Manager = $bucket; Id = $id; Version = [string]$pkg.version })
+        }
+    }
+    return , @($list | Sort-Object { $_.Manager }, { $_.Id })
+}
+
+# True when $Path is $Parent or inside it (case-insensitive, as on Windows).
+function Test-PathWithin([string]$Path, [string]$Parent) {
+    if (-not $Path -or -not $Parent) { return $false }
+    $p = $Path.TrimEnd('\', '/')
+    $q = $Parent.TrimEnd('\', '/')
+    if ($p -ieq $q) { return $true }
+    return $p.StartsWith($q + '\', [StringComparison]::OrdinalIgnoreCase) -or $p.StartsWith($q + '/', [StringComparison]::OrdinalIgnoreCase)
+}
+
+# Part 1. What a reinstall removes of an earlier or different copy of this setup. The inputs are
+# what Remove-OldSetup.ps1 found on the PC:
+#   $Tasks        names of the scheduled tasks under \PCManagement\
+#   $IsServerHost this PC is the host of fleet/server.json (its FleetServer task and server files stay)
+#   $DataRoot     C:\ProgramData\PCManagement
+#   $BinItems     names directly under bin\
+#   $RepoItems    folder names under repo\
+#   $AppliedSha   appliedSha of state.json (that snapshot stays: the user stage and the server run from it)
+#   $DataItems    names directly under $DataRoot
+#   $LegacyPaths  full paths of old Start-Setup.ps1 leftovers that exist
+#   $RepoRoot     the copy this setup runs from: never removed, nor anything that contains it
+# Kept on purpose: logs\, outbox\ (unsent reports), server\ (received reports), config.json, state.json
+# (role for the lending check; the forced run rewrites it), update.lock, force-next-run.
+# Returns @(@{ Kind = task|path; Target; Reason }).
+function Get-OldSetupPlan {
+    param(
+        [string[]]$Tasks = @(),
+        [bool]$IsServerHost = $false,
+        [Parameter(Mandatory)][string]$DataRoot,
+        [string[]]$BinItems = @(),
+        [string[]]$RepoItems = @(),
+        [string]$AppliedSha = '',
+        [string[]]$DataItems = @(),
+        [string[]]$LegacyPaths = @(),
+        [string]$RepoRoot = ''
+    )
+    $plan = New-Object System.Collections.ArrayList
+    # Plain string joins: Join-Path would need the C: drive to exist (tests run on Linux too).
+    $sep = if ($DataRoot.Contains('\')) { '\' } else { '/' }
+    $join = { param($a, $b) $a.TrimEnd('\', '/') + $sep + $b }
+    $addPath = {
+        param($Path, $Reason)
+        if ($RepoRoot -and (Test-PathWithin $RepoRoot $Path)) { return }
+        [void]$plan.Add([ordered]@{ Kind = 'path'; Target = $Path; Reason = $Reason })
+    }
+
+    foreach ($t in @($Tasks | Where-Object { $_ })) {
+        if ($t -in 'MachineUpdate', 'UserUpdate') {
+            [void]$plan.Add([ordered]@{ Kind = 'task'; Target = $t; Reason = '消したあと Register-Updater.ps1 がこのフォルダの版で登録し直す' })
+        } elseif ($t -eq 'FleetServer') {
+            if (-not $IsServerHost) { [void]$plan.Add([ordered]@{ Kind = 'task'; Target = $t; Reason = 'この PC は fleet/server.json の host ではない' }) }
+        } else {
+            [void]$plan.Add([ordered]@{ Kind = 'task'; Target = $t; Reason = '今の版にないタスク' })
+        }
+    }
+
+    $binKeep = @('Invoke-MachineUpdate.ps1', 'Invoke-UserUpdate.ps1', 'Register-Updater.ps1', 'UpdaterCore.psm1')
+    if ($IsServerHost) { $binKeep += 'Start-FleetServer.ps1', 'FleetServerCore.psm1', 'Register-FleetServer.ps1', 'www' }
+    foreach ($name in @($BinItems | Where-Object { $_ })) {
+        if ($name -notin $binKeep) { & $addPath (& $join (& $join $DataRoot 'bin') $name) 'bin\ にある今の版にないファイル' }
+    }
+
+    foreach ($name in @($RepoItems | Where-Object { $_ })) {
+        if ($AppliedSha -and $name -ieq $AppliedSha) { continue }
+        & $addPath (& $join (& $join $DataRoot 'repo') $name) '適用中でない古いスナップショット'
+    }
+
+    foreach ($name in @($DataItems | Where-Object { $_ })) {
+        if ($name -in 'tmp', 'winget-export.json') { & $addPath (& $join $DataRoot $name) '途中で止まった実行の残り' }
+    }
+
+    foreach ($path in @($LegacyPaths | Where-Object { $_ })) {
+        & $addPath $path '旧来の Start-Setup.ps1 の残り'
+    }
+    return , @($plan)
+}
+
+# 'manager|id' (how the window passes a ticked package to Remove-OldSetup.ps1) -> @{ Manager; Id }.
+function ConvertFrom-PackageRef([string]$Ref) {
+    if ($Ref -notmatch '^([A-Za-z]+)\|(.+)$') { throw "invalid package '$Ref' (expected manager|id)" }
+    $r = @{ Manager = $Matches[1]; Id = $Matches[2] }
+    [void](Get-UninstallCommand $r.Manager $r.Id)   # validates both
+    return $r
+}
+
+# The uninstall command line for one package: @{ Exe; Arguments }. The ID is checked so it can
+# only ever be one argument. Exe is a command name; the caller resolves winget for SYSTEM / PATH.
+function Get-UninstallCommand([string]$Manager, [string]$Id) {
+    if ($Id -notmatch '\A[A-Za-z0-9@][A-Za-z0-9@._/+-]*\z') { throw "invalid package id '$Id'" }
+    switch ($Manager) {
+        { $_ -in 'winget', 'wingetUser' } { return @{ Exe = 'winget'; Arguments = @('uninstall', '-e', '--id', $Id, '--silent', '--accept-source-agreements') } }
+        'msstore' { return @{ Exe = 'winget'; Arguments = @('uninstall', '-e', '--id', $Id, '--source', 'msstore', '--silent', '--accept-source-agreements') } }
+        { $_ -in 'choco', 'local' } { return @{ Exe = 'choco'; Arguments = @('uninstall', $Id, '-y') } }
+        'npm'   { return @{ Exe = 'npm'; Arguments = @('uninstall', '-g', $Id) } }
+        'uv'    { return @{ Exe = 'uv'; Arguments = @('tool', 'uninstall', $Id) } }
+        'cargo' { return @{ Exe = 'cargo'; Arguments = @('uninstall', $Id) } }
+    }
+    throw "unknown manager '$Manager'"
+}
+
 Export-ModuleMember -Function Get-FleetUrl, Get-ZipRootName, Test-CommitSha, Get-HostEntry, Get-TailnetName,
     Get-TailscaleLoginMode, Get-TailscaleAuthKeyEnvName, Get-TailscaleUpArgs,
     Test-ApplyNeeded, ConvertTo-DateTimeOrNull, Format-IsoTime, Read-UpdaterState, Save-UpdaterState, Write-Utf8File,
     ConvertFrom-WingetExport, ConvertFrom-ChocoList, ConvertFrom-NpmList, ConvertFrom-UvToolList, ConvertFrom-CargoInstallList,
     Get-ExpectedPackages, Get-AppInstallStatus, New-UpdateReport, New-Failure, ConvertTo-ReportJson,
-    Save-ReportToOutbox, Submit-UpdateReport, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock, Get-SetupStatus
+    Save-ReportToOutbox, Submit-UpdateReport, Get-ReportUrl, Test-FleetHostName, Get-SendFailureStatus, Test-RejectedStatus, Submit-OutboxReports, ConvertTo-ScriptCommand, Invoke-ScriptProcess, Get-LogPath, Remove-OldLogs, Write-UpdaterLog, Enter-UpdaterLock, Exit-UpdaterLock, Get-SetupStatus,
+    Get-PackageBucket, ConvertFrom-PackageEquivalents, Get-PackageConflicts, Get-DefaultProtectedPackages, Get-UnmanagedPackages,
+    Test-PathWithin, Get-OldSetupPlan, ConvertFrom-PackageRef, Get-UninstallCommand
