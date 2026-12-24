@@ -153,6 +153,27 @@
 - 画面は GitHub を見ない（開くたびに API を使わないため）。「最新にする」で手元のコピーを更新してから「1. 確認」を押す。
 - フェーズ6のうち、ホスト名の選択と USB からの導入はまだ。`Setup.cmd` はその入口にもなる。
 
+## 決定の追記（既にある別のものを消して入れ直す）
+- 画面に「既存を消して入れ直す」と「台帳にないアプリ」を足した。破壊的な処理はどちらも、対象を一覧にした確認ダイアログ（DryRun も選べる）と、もう一度の Yes/No のあとにだけ走る。
+  実行は `windows/updater/Remove-OldSetup.ps1`（子プロセス）。何を消すかの判定は `UpdaterCore.psm1` の純粋関数（`Get-OldSetupPlan`・`Get-PackageConflicts`・`Get-UnmanagedPackages`）に置き、Pester（`tests/ReplaceSetup.Tests.ps1`）で確かめる。
+- 1. このセットアップ一式の以前の版（`Get-OldSetupPlan`）。消すのは、このセットアップが自分で作る決まった場所だけ（ディスク全体からクローンを探すことはしない）。
+  - `\PCManagement\` のタスクは全部消す（MachineUpdate / UserUpdate は直後の `Register-Updater.ps1 -RunNow` がこのフォルダの版で登録し直す）。ただし `FleetServer` は、このフォルダの `fleet/server.json` の host の PC では残す（適用のたびにマシン段が最新にする。止めるとダッシュボードが落ちる）。
+  - `bin\` は今の版のファイル名（updater の4つ、server host なら server の3つと `www\`）以外を消す。今の版のファイルは消さずに上書きする。
+  - `repo\` は state.json の appliedSha のスナップショットだけ残す（ユーザー段と管理サーバーがそこから動く。強制の適用が新しいものを落とすまでの間に壊れないように）。`tmp\`・`winget-export.json` は途中で止まった実行の残りなので消す。
+  - 残す: `logs\`・`outbox\`（未送信のレポート）・`server\`（受け取ったレポート）・`config.json`（手で決めた送り先）・`state.json`（ロール。lending の判定に使い、強制の適用で書き直される）・`update.lock`・`force-next-run`、ユーザー段の `%LOCALAPPDATA%\PCManagement\`。
+    `user-state.json` を消すとユーザー段の初回処理（デスクトップのショートカット全削除など）がもう一度走るので残す。
+  - 旧来の Start-Setup.ps1 の残りは、コードにある `%LOCALAPPDATA%\MyInitSetting\install-profile.txt`・`installed-manifest.json`（空になればフォルダも）と、iex 実行が落とす `%TEMP%\My_init_setting\`・`.zip`。
+    旧来の方式はタスクを作らないので、消すタスクは無い。いま動いているコピー（Setup.cmd のフォルダ）とそれを含むフォルダは消さない。
+  - マシン段の実行中（`update.lock` が開けない）は何も消さない。
+  - 入れ直すのは `Register-Updater.ps1 -RunNow` なので、アプリと設定は（これまでどおり）台帳の ring のコミットが入る。このフォルダの版になるのは bin\ とタスクの登録で、マシン段が適用のたびに ring の版で置き換える。
+- 2. 台帳のアプリの別の入れ方（`Get-PackageConflicts`）。表示名やあいまいな一致では判定しない。`fleet/packages/equivalents.json` に「同じアプリの別の入れ方」を ID で並べ、在庫（winget export・choco list・npm ls -g・uv tool list・cargo install --list）と完全一致（大文字小文字は無視）したものだけを対象にする。
+  - choco / npm / uv / cargo は自分で入れたものを記録しているので、そこで見つかれば対象にする。winget は choco や手動のインストーラーが入れたものも「アプリと機能」から同じ ID で出すため、winget だけで見つかったものは、台帳の方法で見えていないときだけ対象にする（見えているときは同じものの可能性があり「触らないもの」に出す）。同じマネージャーの別 ID（choco の本体と `.install`）も同じ扱い。
+  - 台帳自身に載っている ID は対象にしない。Store（msstore）の ID も表に書ける。winget の machine / user スコープの違いは在庫から分からないので見ない。
+  - 一覧は最初からチェック済みで、外せる。アンインストールは各マネージャーの通常の uninstall（`winget uninstall -e --id --silent`、`choco uninstall -y`、`npm uninstall -g`、`uv tool uninstall`、`cargo uninstall`）。
+- 3. 台帳にないアプリ（`Get-UnmanagedPackages`）。Windows の「アプリと機能」全部は数百件になり、ドライバーやランタイムも混じるので出さない。範囲はパッケージマネージャーが ID で把握しているもの（winget の winget ソース・choco・npm -g・uv tool・cargo）に限る。
+  ただし winget の在庫は winget が入れたものに限らない（ID が付けばほかの方法で入れたものも出る）。そのため一覧は最初どれもチェックせず、チェックしたものだけ消す。
+  出さないもの: 台帳のアプリとその equivalents、台帳の choco パッケージの `.install` / `.portable`、msstore ソース（標準・OEM の Store アプリ）、ランタイムと Windows の部品（VC++・VCLibs・UI.Xaml・.NET・WindowsAppRuntime・Edge / WebView2・App Installer・OneDrive・Windows Terminal・Visual Studio）、パッケージマネージャー本体（chocolatey・npm・corepack）、choco の依存（KB*・vcredist*・dotnet*・netfx*）、このセットアップが台帳の外で入れるもの（Office・WSL・Ubuntu）。
+
 ## 決定の追記（Orca を全 PC に入れる）
 - Orca（`StablyAI.Orca`）は electron-builder の one-click・ユーザー単位のインストーラーで、`%LOCALAPPDATA%\Programs\orca` に入る。全ユーザー向け（`/allusers`）には入れられない。
 - そのため SYSTEM のマシン段では入れず、パッケージ一覧に `wingetUser` キーを足して、ユーザー段が `winget install --scope user` で入れる。`base.json` に置くので、private / remote のどのユーザーにも入る。

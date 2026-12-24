@@ -64,6 +64,8 @@ Git でこのリポジトリを clone 済み（無ければ main の zip を展�
 | リモートSSH設定（private） | `windows\tools\Set-OrcaClient.ps1`（Tailnet IP `100.x.y.z` で `Host remote` を設定〔既存 `winhost` も移行〕し、`ProxyJump remote` の `orca-containers.conf` 自動同期タスクを登録） | private PC から remote 機の devcontainer へ接続したいとき（Tailscale・公開鍵登録後に 1 回） |
 | デスクトップ整理・workspace | `Start-Setup.ps1 -WindowsSettings -Workspace`（ショートカット全削除・黒単色壁紙・BGInfo 適用＆自動起動・workspace 作成） | ユーザー段の初回が流れなかった PC、または壁紙・BGInfo を再適用したいとき |
 | アプリ再確認 | `winget` / `choco` / `npm` / `uv` / `cargo` の導入状況を再取得 | 左欄のアプリ一覧を更新したいとき |
+| 既存を消して入れ直す | `Remove-OldSetup.ps1 -SetupFiles -Uninstall ...` → 続けて「2」と同じ `Register-Updater.ps1 -RunNow` | 以前の版・別の版のセットアップや、台帳と違う方法で入れたアプリがある PC をやり直したいとき |
+| 台帳にないアプリ | 台帳にないアプリを一覧し、チェックしたものだけ `Remove-OldSetup.ps1 -Uninstall ...` | 台帳の外のアプリを整理したいとき（自動では消さない） |
 | ログのフォルダを開く | `C:\ProgramData\PCManagement\logs` | 失敗したとき |
 
 - 画面下部には「セットアップ・ログ」タブ（左欄に全対象アプリの導入状況 `済`/`未`・バージョン、右欄に実行ログ）と「ボタンの説明・手順」タブがあり、各ボタンへのマウスオーバーでも 1 行説明が表示される。
@@ -72,6 +74,29 @@ Git でこのリポジトリを clone 済み（無ければ main の zip を展�
 - 終わると、終了コードとログの `failures=N` から、緑（完了）か赤（失敗）の一行が出る。赤なら、ログの `FAILED` の行を見る。
 - 画面を閉じても、始めた処理は裏で続く。
 - 「デスクトップ整理・workspace」は、以前に自動更新を動かしたことがあって `%LOCALAPPDATA%\PCManagement\user-state.json` が残っている PC 向け。そういう PC では、ユーザー段の初回だけの処理が流れないため。
+
+### 既にある別のものを消して入れ直す
+
+以前の版・別の版のセットアップが残っている PC や、台帳のアプリを手動・Store・choco など別の方法で入れてある PC は、
+「既存を消して入れ直す」を押す。確認ダイアログに消すものが出るので、見てから「消して入れ直す」（または「確認だけ（DryRun）」）を押す。
+
+- 消す: `\PCManagement\` のタスク（直後に登録し直す。`FleetServer` は server.json の host でない PC だけ）、
+  `C:\ProgramData\PCManagement\` の `bin\` の今の版にないファイル・`repo\` の適用中でないスナップショット・`tmp\`・`winget-export.json`、
+  旧来の Start-Setup.ps1 の `%LOCALAPPDATA%\MyInitSetting\`（`install-profile.txt`・`installed-manifest.json`）と `%TEMP%\My_init_setting\`
+- 残す: `logs\`・`outbox\`・`server\`・`config.json`・`state.json`、`%LOCALAPPDATA%\PCManagement\`（ユーザー段のログと状態）
+- アプリ: 台帳のアプリが `fleet/packages/equivalents.json` に並べた別の入れ方（別のマネージャー・別の winget ID・Store）で
+  ID の完全一致で見つかったら一覧に出る（最初からチェック済み。外せる）。チェックしたものをアンインストールしてから「2」を流し、台帳の方法で入れ直す。
+  見つからないアプリを足すときは equivalents.json にグループを足す。
+- 「台帳にないアプリ」は別のボタン。`winget` / `choco` / `npm -g` / `uv tool` / `cargo` にあって台帳にないものが出る（チェックなし）。
+  チェックしたものだけ消す。ランタイム（VC++・.NET 等）・Edge・Store アプリ・パッケージマネージャー本体・Office・WSL は出さない。
+
+コマンドでは（管理者の PowerShell）:
+
+```powershell
+.\windows\updater\Remove-OldSetup.ps1 -SetupFiles -DryRun                 # 以前の版の残りで消すものを見る
+.\windows\updater\Remove-OldSetup.ps1 -SetupFiles                         # 消す（このあと Register-Updater.ps1 -RunNow）
+.\windows\updater\Remove-OldSetup.ps1 -Uninstall 'choco|googlechrome'     # 指定したアプリを消す（manager|id）
+```
 
 ### コマンドで
 

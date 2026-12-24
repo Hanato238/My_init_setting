@@ -7,6 +7,9 @@
       最新にする                 git pull --ff-only（手元に変更があれば行わない）
       1. 確認                    Invoke-MachineUpdate.ps1 -DryRun
       2. セットアップ／今すぐ更新  Register-Updater.ps1 -RunNow（マシン段のログも流す）
+      既存を消して入れ直す       Remove-OldSetup.ps1 -SetupFiles（以前の版の残り）と、台帳のアプリの別の入れ方のアンインストール、
+                                 そのあと 2. と同じ Register-Updater.ps1 -RunNow（台帳の方法で入れ直す）。対象は確認ダイアログで見せる
+      台帳にないアプリ           winget / choco / npm -g / uv tool / cargo にあって台帳にないものを一覧し、チェックしたものだけ消す
       3. WSL                     Setup-Wsl.ps1（別の窓。Ubuntu のユーザー作成が対話のため）
       4. Tailscale               tailscale up（別の窓。ブラウザが開く）
       デスクトップ整理・workspace  Start-Setup.ps1 -WindowsSettings -Workspace
@@ -238,6 +241,11 @@ function Set-Result([string]$Text, [string]$Level) {
 $script:job = $null
 $script:invJob = $null
 $script:status = $null
+# Last app inventory (@{ Expected; Installed }), used by the two "replace" buttons.
+$script:inventory = $null
+# Run by Complete-Step after the current step: { param($Code, $Failures) }. Chains the reinstall
+# after the removal (Remove-OldSetup.ps1 -> Register-Updater.ps1 -RunNow).
+$script:afterStep = $null
 
 # Returns the complete lines appended to the file since the last call (UTF-8). A line
 # still being written stays for the next call, so a character is never split.
@@ -326,6 +334,8 @@ function Complete-Step {
     $name = $script:job.Name
     foreach ($f in $script:job.Files | Select-Object -First 2) { Remove-Item -LiteralPath $f.Path -Force -ErrorAction SilentlyContinue }
     $script:job = $null
+    $next = $script:afterStep
+    $script:afterStep = $null
 
     if ($code -eq 0 -and $failures -eq 0) {
         Set-Result "完了: $name（$(Get-Date -Format 'HH:mm')）" 'ok'
@@ -336,6 +346,11 @@ function Complete-Step {
     } else {
         Set-Result "失敗: $name（終了コード $code）。ログを確認してください" 'error'
         Add-Log "===== $name 失敗（終了コード $code） =====" 'error'
+    }
+    if ($next) {
+        & $next $code $failures
+        # A chained step is running: the inventory is read again when it ends.
+        if ($script:job) { Update-Status; return }
     }
     Update-Status
     Start-AppInventory
@@ -377,7 +392,7 @@ if (`$wgExe) {
     `$wgTmp = Join-Path `$env:TEMP "setup-winget-export-`$PID.json"
     try {
         & `$wgExe export -o `$wgTmp --include-versions --accept-source-agreements 2>`$null | Out-Null
-        if (Test-Path -LiteralPath `$wgTmp) { `$winget = ConvertFrom-WingetExport (Get-Content -LiteralPath `$wgTmp -Raw -Encoding UTF8) }
+        if (Test-Path -LiteralPath `$wgTmp) { `$winget = ConvertFrom-WingetExport (Get-Content -LiteralPath `$wgTmp -Raw -Encoding UTF8) -IncludeSource }
     } catch { } finally { Remove-Item -LiteralPath `$wgTmp -Force -ErrorAction SilentlyContinue }
 }
 if (Get-Command choco -ErrorAction SilentlyContinue) {
@@ -444,6 +459,7 @@ function Complete-AppInventory {
             foreach ($p in $raw.tools.PSObject.Properties) { $tools[$p.Name] = [bool]$p.Value }
         }
         $res = Get-AppInstallStatus -Expected $expected -Installed $installed -ToolAvailable $tools
+        $script:inventory = @{ Expected = $expected; Installed = $installed }
 
         # Missing items first so failures stand out immediately.
         $ordered = @($res.Items | Where-Object { -not $_.Installed }) + @($res.Items | Where-Object { $_.Installed })
@@ -656,6 +672,120 @@ function Show-OrcaClientDialog {
     }
 }
 
+# --- Replacing what is already there (既存を消して入れ直す / 台帳にないアプリ) ---
+
+function Get-PackageEquivalentsTable {
+    $path = Join-Path $repoRoot 'fleet\packages\equivalents.json'
+    if (-not (Test-Path -LiteralPath $path)) { return , @() }
+    return , (ConvertFrom-PackageEquivalents (Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json))
+}
+
+# Confirmation dialog listing what will be removed. $InfoText is shown read-only (not selectable);
+# $Items = @(@{ Text; Ref = 'manager|id'; Checked }) are the packages the user can tick.
+# Returns $null when cancelled, otherwise @{ DryRun; Refs = @('manager|id', ...) } of the ticked ones.
+function Show-PlanDialog {
+    param(
+        [string]$Title,
+        [string]$Note,
+        [string]$InfoText = '',
+        [string]$ListLabel = '',
+        $Items = @(),
+        [string]$OkText = '実行'
+    )
+    $Items = @($Items)
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = $Title
+    $dlg.Size = New-Object System.Drawing.Size(860, 640)
+    $dlg.MinimumSize = New-Object System.Drawing.Size(620, 440)
+    $dlg.StartPosition = 'CenterParent'
+    $dlg.MinimizeBox = $false
+    $dlg.Font = $uiFont
+
+    $noteLbl = New-Object System.Windows.Forms.Label
+    $noteLbl.Dock = 'Top'
+    $noteLbl.Height = 70
+    $noteLbl.Padding = New-Object System.Windows.Forms.Padding(8, 6, 8, 0)
+    $noteLbl.Text = $Note
+
+    $list = New-Object System.Windows.Forms.CheckedListBox
+    $list.Dock = 'Fill'
+    $list.CheckOnClick = $true
+    $list.IntegralHeight = $false
+    $list.Font = New-Object System.Drawing.Font('Consolas', 9)
+    foreach ($it in $Items) { [void]$list.Items.Add([string]$it.Text, [bool]$it.Checked) }
+
+    $listLbl = New-Object System.Windows.Forms.Label
+    $listLbl.Dock = 'Top'
+    $listLbl.Height = 26
+    $listLbl.TextAlign = 'BottomLeft'
+    $listLbl.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 2)
+    $listLbl.Font = New-Object System.Drawing.Font('Yu Gothic UI', 9.5, [System.Drawing.FontStyle]::Bold)
+    $listLbl.Text = if ($Items.Count) { $ListLabel } else { "$ListLabel — 対象はありません" }
+
+    $infoBox = $null
+    if ($InfoText) {
+        $infoBox = New-Object System.Windows.Forms.TextBox
+        $infoBox.Dock = 'Top'
+        $infoBox.Height = 170
+        $infoBox.Multiline = $true
+        $infoBox.ReadOnly = $true
+        $infoBox.ScrollBars = 'Both'
+        $infoBox.WordWrap = $false
+        $infoBox.Font = New-Object System.Drawing.Font('Consolas', 9)
+        $infoBox.Text = $InfoText
+    }
+
+    $bottom = New-Object System.Windows.Forms.FlowLayoutPanel
+    $bottom.Dock = 'Bottom'
+    $bottom.Height = 48
+    $bottom.FlowDirection = 'RightToLeft'
+    $bottom.Padding = New-Object System.Windows.Forms.Padding(6)
+    $mkButton = {
+        param($Text, $Result)
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = $Text
+        $b.AutoSize = $true
+        $b.Height = 32
+        if ($null -ne $Result) { $b.DialogResult = $Result }
+        $bottom.Controls.Add($b)
+        return $b
+    }
+    $cancel = & $mkButton 'キャンセル' ([System.Windows.Forms.DialogResult]::Cancel)
+    [void](& $mkButton $OkText ([System.Windows.Forms.DialogResult]::OK))
+    # Yes = "DryRun only": nothing is changed, the commands are shown in the log.
+    [void](& $mkButton '確認だけ（DryRun）' ([System.Windows.Forms.DialogResult]::Yes))
+    if ($Items.Count) {
+        $none = & $mkButton '全部外す' $null
+        $none.Add_Click({ for ($i = 0; $i -lt $list.Items.Count; $i++) { $list.SetItemChecked($i, $false) } }.GetNewClosure())
+        $all = & $mkButton '全部チェック' $null
+        $all.Add_Click({ for ($i = 0; $i -lt $list.Items.Count; $i++) { $list.SetItemChecked($i, $true) } }.GetNewClosure())
+    }
+    $dlg.CancelButton = $cancel
+
+    # Docking runs in reverse order of adding: Fill first, then the Top ones from the bottom up.
+    $dlg.Controls.Add($list)
+    $dlg.Controls.Add($bottom)
+    $dlg.Controls.Add($listLbl)
+    if ($infoBox) { $dlg.Controls.Add($infoBox) }
+    $dlg.Controls.Add($noteLbl)
+    try {
+        $r = $dlg.ShowDialog($form)
+        if ($r -ne [System.Windows.Forms.DialogResult]::OK -and $r -ne [System.Windows.Forms.DialogResult]::Yes) { return $null }
+        $refs = @()
+        foreach ($i in $list.CheckedIndices) { $refs += [string]$Items[$i].Ref }
+        return @{ DryRun = ($r -eq [System.Windows.Forms.DialogResult]::Yes); Refs = $refs }
+    } finally {
+        $dlg.Dispose()
+    }
+}
+
+function Start-SetupRun {
+    $machineLog = Join-Path $logDir ("update-{0}.log" -f (Get-Date -Format 'yyyyMMdd'))
+    Start-ScriptStep 'セットアップ／今すぐ更新' (Join-Path $repoRoot 'windows\updater\Register-Updater.ps1') @{ RunNow = $true } -TailFiles @($machineLog)
+}
+
+$removeScript = Join-Path $repoRoot 'windows\updater\Remove-OldSetup.ps1'
+
 # --- Status and buttons ---
 
 $buttons = [ordered]@{}
@@ -723,6 +853,10 @@ function Update-Buttons {
     $buttons.pull.Enabled      = -not $running -and -not $busy
     $buttons.check.Enabled     = -not $running
     $buttons.setup.Enabled     = -not $running -and -not $busy -and $hostOk
+    # Both need the ledger and the app inventory (the window reads it in the background).
+    $invReady = ($null -eq $script:invJob) -and ($null -ne $script:inventory)
+    $buttons.replace.Enabled   = -not $running -and -not $busy -and $hostOk -and $invReady
+    $buttons.foreign.Enabled   = -not $running -and -not $busy -and $hostOk -and $invReady
     $buttons.wsl.Enabled       = -not $running
     $buttons.bws.Enabled       = -not $running
     $buttons.tailscale.Enabled = -not $running
@@ -780,8 +914,68 @@ New-Button -Key 'setup' -Text '2. セットアップ／今すぐ更新' `
         "自動更新を登録し、マシン段とユーザー段を今すぐ流します。`r`n初回はアプリを全部入れるので1時間ほどかかります。始めますか？",
         'PC セットアップ', 'OKCancel', 'Question')
     if ($answer -ne 'OK') { return }
-    $machineLog = Join-Path $logDir ("update-{0}.log" -f (Get-Date -Format 'yyyyMMdd'))
-    Start-ScriptStep 'セットアップ／今すぐ更新' (Join-Path $repoRoot 'windows\updater\Register-Updater.ps1') @{ RunNow = $true } -TailFiles @($machineLog)
+    Start-SetupRun
+}
+
+New-Button -Key 'replace' -Text '既存を消して入れ直す' `
+    -When '以前の版・別の版のセットアップや、台帳と違う方法で入れたアプリがある PC を、このフォルダの版でやり直したいとき' `
+    -Summary '以前の版のタスク・ファイルと、台帳のアプリの別の入れ方（手動・Store・choco など）を消してから「2. セットアップ」を流します' `
+    -Detail ('消す: \PCManagement\ のタスク（直後に登録し直す）、ProgramData\PCManagement の bin\ の古いファイル・repo\ の古いスナップショット・tmp\、' +
+        '旧来の Start-Setup.ps1 の %LOCALAPPDATA%\MyInitSetting\ と %TEMP%\My_init_setting\。残す: logs\・outbox\・server\・config.json・state.json。' +
+        'アプリは fleet/packages/equivalents.json に並べた別の入れ方が ID の完全一致で見つかったものだけが対象で、確認ダイアログでチェックを外せます。') `
+    -OnClick {
+    if (-not $script:inventory) { Add-Log 'アプリ導入状況の確認が終わってから押してください。' 'warn'; return }
+    try {
+        $setupItems = @(& $removeScript -SetupFiles -ListOnly)
+        $found = Get-PackageConflicts -Expected $script:inventory.Expected -Installed $script:inventory.Installed -Equivalents (Get-PackageEquivalentsTable)
+    } catch {
+        Add-Log "消す対象を調べられませんでした: $_" 'error'
+        return
+    }
+    $info = New-Object System.Collections.ArrayList
+    [void]$info.Add('■ 以前の版のセットアップ（すべて消す）')
+    if ($setupItems.Count -eq 0) { [void]$info.Add('  なし') }
+    foreach ($it in $setupItems) {
+        $what = if ($it.Kind -eq 'task') { "タスク \PCManagement\$($it.Target)" } else { $it.Target }
+        [void]$info.Add("  $what　— $($it.Reason)")
+    }
+    [void]$info.Add('  残す: logs\・outbox\・server\・config.json・state.json、%LOCALAPPDATA%\PCManagement\')
+    if (@($found.Skipped).Count) {
+        [void]$info.Add('■ 触らないもの（台帳の方法でも入っていると見え、同じものの可能性があるため）')
+        foreach ($k in $found.Skipped) { [void]$info.Add("  [$($k.Manager)] $($k.Id) $($k.Version)　（台帳: $($k.LedgerManager) $($k.LedgerId)）") }
+    }
+    $items = @($found.Conflicts | ForEach-Object {
+        @{ Text = ('[{0}] {1} {2}  → 台帳: {3} {4}' -f $_.Manager, $_.Id, $_.Version, $_.LedgerManager, $_.LedgerId); Ref = "$($_.Manager)|$($_.Id)"; Checked = $true }
+    })
+    $res = Show-PlanDialog -Title '既存を消して入れ直す' -OkText '消して入れ直す' -InfoText ($info -join "`r`n") `
+        -ListLabel '台帳と違う方法で入っているアプリ（チェックしたものをアンインストールし、台帳の方法で入れ直す）' -Items $items `
+        -Note ("以前の版のセットアップの残りを消し、チェックしたアプリをアンインストールしてから「2. セットアップ／今すぐ更新」を流します。`r`n" +
+               "アプリは ID の完全一致で見つけたものだけです。アンインストールは元に戻せません。")
+    if (-not $res) { Add-Log '既存を消して入れ直す: キャンセルしました。' 'warn'; return }
+    $params = @{ SetupFiles = $true }
+    if (@($res.Refs).Count) { $params.Uninstall = @($res.Refs) }
+    if ($res.DryRun) {
+        $params.DryRun = $true
+        Start-ScriptStep '既存を消して入れ直す（DryRun）' $removeScript $params
+        return
+    }
+    $answer = [System.Windows.Forms.MessageBox]::Show(
+        ("以前の版のセットアップ $($setupItems.Count) 件を消し、アプリ $(@($res.Refs).Count) 件をアンインストールします。元に戻せません。`r`n" +
+         "続けて「2. セットアップ／今すぐ更新」を流します（初回と同じく1時間ほどかかることがあります）。始めますか？"),
+        'PC セットアップ', 'YesNo', 'Warning', 'Button2')
+    if ($answer -ne 'Yes') { Add-Log '既存を消して入れ直す: キャンセルしました。' 'warn'; return }
+    $script:afterStep = {
+        param($Code, $Failures)
+        if ($Code -ne 0) { Add-Log '既存の削除が途中で止まったため、セットアップは始めません。' 'error'; return }
+        if ($Failures -gt 0) {
+            $a = [System.Windows.Forms.MessageBox]::Show(
+                "消せなかった項目が $Failures 件あります（ログの FAILED の行）。このまま「2. セットアップ／今すぐ更新」を流しますか？",
+                'PC セットアップ', 'YesNo', 'Warning', 'Button2')
+            if ($a -ne 'Yes') { return }
+        }
+        Start-SetupRun
+    }
+    Start-ScriptStep '既存の削除' $removeScript $params
 }
 
 New-Button -Key 'wsl' -Text '3. WSL（再起動の後）' `
@@ -881,6 +1075,38 @@ New-Button -Key 'apps' -Text 'アプリ再確認' `
     -OnClick {
     $tabs.SelectedTab = $mainTab
     Start-AppInventory
+}
+
+New-Button -Key 'foreign' -Text '台帳にないアプリ' `
+    -When '台帳（fleet/packages）にないアプリを整理したいとき（自動では消しません）' `
+    -Summary 'winget / choco / npm -g / uv tool / cargo にあって台帳にないアプリを一覧し、チェックしたものだけアンインストールします' `
+    -Detail ('Windows の「アプリと機能」全部ではなく、パッケージマネージャーが ID で把握しているものに限ります。' +
+        'ランタイム（VC++・.NET 等）・Edge・Store アプリ・パッケージマネージャー本体・このセットアップが別に入れるもの（Office・WSL）は出しません。最初はどれもチェックされていません。') `
+    -OnClick {
+    if (-not $script:inventory) { Add-Log 'アプリ導入状況の確認が終わってから押してください。' 'warn'; return }
+    try {
+        $unmanaged = @(Get-UnmanagedPackages -Expected $script:inventory.Expected -Installed $script:inventory.Installed -Equivalents (Get-PackageEquivalentsTable))
+    } catch {
+        Add-Log "一覧を作れませんでした: $_" 'error'
+        return
+    }
+    $items = @($unmanaged | ForEach-Object { @{ Text = ('[{0}] {1} {2}' -f $_.Manager, $_.Id, $_.Version); Ref = "$($_.Manager)|$($_.Id)"; Checked = $false } })
+    $res = Show-PlanDialog -Title '台帳にないアプリ' -OkText 'チェックしたものを消す' -Items $items `
+        -ListLabel "台帳にないアプリ（$($items.Count) 件。消すものにチェック）" `
+        -Note ("winget / choco / npm -g / uv tool / cargo にあって台帳（fleet/packages）にないものです。チェックしたものだけをアンインストールします。`r`n" +
+               "ランタイム・Edge・Store アプリ・パッケージマネージャー本体などは一覧に出しません。アンインストールは元に戻せません。")
+    if (-not $res) { return }
+    $refs = @($res.Refs)
+    if ($refs.Count -eq 0) { Add-Log '台帳にないアプリ: チェックされたものがないので何もしません。' 'info'; return }
+    if ($res.DryRun) {
+        Start-ScriptStep '台帳にないアプリの削除（DryRun）' $removeScript @{ Uninstall = $refs; DryRun = $true }
+        return
+    }
+    $answer = [System.Windows.Forms.MessageBox]::Show(
+        "次の $($refs.Count) 件をアンインストールします。元に戻せません。よろしいですか？`r`n`r`n$(($refs | Select-Object -First 30) -join "`r`n")$(if ($refs.Count -gt 30) { "`r`n…" })",
+        'PC セットアップ', 'YesNo', 'Warning', 'Button2')
+    if ($answer -ne 'Yes') { return }
+    Start-ScriptStep '台帳にないアプリの削除' $removeScript @{ Uninstall = $refs }
 }
 
 New-Button -Key 'logs' -Text 'ログのフォルダを開く' `
