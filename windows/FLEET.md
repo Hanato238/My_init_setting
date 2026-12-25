@@ -54,7 +54,7 @@
 - 作成手順: 検証用PCの gpedit で設定→書き出し→テキスト化→コミット。
 
 ### 管理サーバー・ダッシュボード
-- **remote 機に同居**。PowerShell `System.Net.HttpListener`（localhost:8080、SYSTEM の起動時タスク）＋ `tailscale serve` で 443→8080。
+- **remote 機に同居**。PowerShell `System.Net.HttpListener`（localhost:8081、SYSTEM の起動時タスク）。tailnet へは直接出さず、workspace の fileserve（`tailscale serve` 443 → 127.0.0.1:8080 の proxy.py）が `/fleet/`（ダッシュボード）と `/api/`（レポート）を中継する。
 - 役割: レポート受信→`reports/<host>.json` 保存、静的 HTML/JS 配信、非公開バイナリ配信。サーバーは置き場であって正ではない（sha256 照合で改ざん無効化）。
 - レポート内容: ホスト名・ロール・Tailnet（自分 / lending）・適用 SHA・winget list・失敗項目・再起動待ち・最終実行日時。
 - HTML はブラウザ側で reports と GitHub 上の hosts.json・パッケージ JSON を突き合わせ、ズレ・適用 SHA・未報告PCを表示。**閲覧専用**。閲覧は自分の Tailnet の端末から。
@@ -181,14 +181,14 @@
 - マシン段のレポート（SYSTEM の winget）には本人のアプリが出ないため、ダッシュボードは `wingetUser` の導入済みを照合しない（npm 等と同じ扱い）。
 
 ## 決定の追記（フェーズ3・管理サーバー）
-- サーバー機は `fleet/server.json`（`{ "host": "WSB3-REMOTE", "port": 8080 }`）で指定する。hosts.json の形は変えていない。各 PC は main から読む。
-- 本体は `windows/fleet-server/`。`FleetServerCore.psm1`（検証・ルーティング・設定。Pester 対象）、`Start-FleetServer.ps1`（HttpListener）、`Register-FleetServer.ps1`（タスク `\PCManagement\FleetServer` と `tailscale serve`）。
+- サーバー機は `fleet/server.json`（`{ "host": "WSB3-REMOTE", "port": 8081 }`）で指定する。hosts.json の形は変えていない。各 PC は main から読む。
+- 本体は `windows/fleet-server/`。`FleetServerCore.psm1`（検証・ルーティング・設定。Pester 対象）、`Start-FleetServer.ps1`（HttpListener）、`Register-FleetServer.ps1`（タスク `\PCManagement\FleetServer`。`tailscale serve` は設定しない）。
   server.json の host のマシン段が、適用のたびでなく実行のたびに `Register-FleetServer.ps1` を呼び、bin と www を最新にする。
-- API（`http://localhost:<port>/`、外へは `tailscale serve` の HTTPS 443）:
+- API（`http://localhost:<port>/`、外へは fileserve の proxy.py 経由。ダッシュボードは `https://<host>/fleet/`、レポートは `https://<host>/api/...` のまま）:
   - `GET /` ダッシュボード（`<!doctype html>` を付けて返す）、`GET /config.json`（GitHub raw の fleetBase・branchesApi・`reportsUrl: "api/reports"`・staleHours）
   - `GET /api/reports` → `{ generatedAt, reports: [...] }`、`POST /api/report` → レポート 1 件（上限 1 MB）。host 名は `^[A-Za-z0-9-]{1,63}$`、appliedSha は 40 桁 hex か空。台帳に無い host も保存する（画面が「台帳に未登録」と出す）。
   - 保存先は `C:\ProgramData\PCManagement\server\reports\<host>.json`（Git の外）。ログは `logs\fleet-server-YYYYMMDD.log`。
 - 送り先は `https://<host小文字>.<MagicDNS 接尾辞>/api/report`。`config.json` の `reportUrl` があればそれを優先する。送れなかったレポートは outbox に溜め、次のマシン段が古い順に再送する。
 - 前提: 送り先の `<host小文字>.<MagicDNS 接尾辞>` は、サーバー機の Tailscale のノード名が Windows のホスト名と同じであることを前提にする（改名や重複で `-1` が付くと届かない。そのときは config.json の `reportUrl` で固定する）。
-- 手動手順（1回だけ）: tailnet の管理画面（Admin console > DNS）で MagicDNS と HTTPS 証明書を有効にする。無効のままだと `tailscale serve` が失敗し、レポートの failures に `fleet-server` として出る。
+- 手動手順（1回だけ）: tailnet の管理画面（Admin console > DNS）で MagicDNS と HTTPS 証明書を有効にする。（`tailscale serve` は workspace の fileserve が設定する。fileserve/README.md）
 - まだ入れていないもの: 送信元の認証（`tailscale whois` 照合。フェーズ7）、lending の tailnet 越しの送信。`fleet/roles.json`・`fleet/lgpo/` が無いので、画面はその部分を「見つからない」と表示する。

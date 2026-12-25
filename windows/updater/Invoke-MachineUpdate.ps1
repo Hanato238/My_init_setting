@@ -245,7 +245,7 @@ try {
         if ($serverJson -is [byte[]]) { $serverJson = [Text.Encoding]::UTF8.GetString($serverJson) }
         $server = $serverJson | ConvertFrom-Json
         if (-not (Test-FleetHostName ([string]$server.host))) { throw "invalid host '$($server.host)'" }
-        if (-not $server.port) { $server | Add-Member -NotePropertyName port -NotePropertyValue 8080 -Force }
+        if (-not $server.port) { $server | Add-Member -NotePropertyName port -NotePropertyValue 8081 -Force }
         if ([int]$server.port -lt 1 -or [int]$server.port -gt 65535) { throw "invalid port '$($server.port)'" }
     } catch {
         $server = $null
