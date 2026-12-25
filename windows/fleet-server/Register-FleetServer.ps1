@@ -6,13 +6,13 @@
     1. C:\ProgramData\PCManagement\bin\ にサーバーのスクリプトと UpdaterCore.psm1、
        bin\www\index.html にダッシュボードをコピーする（タスクが起動するのはこのコピー）
     2. タスク \PCManagement\FleetServer を登録する。SYSTEM、起動時に開始、停止時間の上限なし、失敗したら再起動
-    3. tailscale serve で https://<この PC>.<tailnet>.ts.net/ を localhost:<Port> に向ける
-       （tailnet 側で HTTPS 証明書を有効にしておく。手順は windows/FLEET.md）
+    3. tailscale serve は設定しない。tailnet へは workspace の fileserve（proxy.py）が
+       https://<この PC>.<tailnet>.ts.net/fleet/ と /api/ を localhost:<Port> に中継する（windows/FLEET.md）
     管理サーバーにする PC は fleet/server.json の host。Invoke-MachineUpdate.ps1 が適用のたびに呼ぶ。
 .PARAMETER Port
     待ち受けポート（fleet/server.json の port）
 .PARAMETER Unregister
-    タスクを削除し、tailscale serve を解除する。C:\ProgramData\PCManagement\server\（保存したレポート）は残す
+    タスクを削除する（tailscale serve は fileserve のものなので触らない）。C:\ProgramData\PCManagement\server\（保存したレポート）は残す
 .PARAMETER DryRun
     何も変更せず、行う内容を表示する
 .NOTES
@@ -21,7 +21,7 @@
 #>
 
 param(
-    [int]$Port = 8080,
+    [int]$Port = 8081,
     [switch]$Unregister,
     [switch]$DryRun
 )
@@ -44,13 +44,6 @@ function Invoke-Step([string]$Label, [scriptblock]$Action) {
     & $Action
 }
 
-# SYSTEM's PATH may not have tailscale; same lookup as the setup scripts.
-function Get-TailscaleExe {
-    $cmd = Get-Command tailscale -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    return Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
-}
-
 if ($Unregister) {
     if (Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue) {
         Invoke-Step "Unregister task $taskPath$taskName" {
@@ -59,10 +52,6 @@ if ($Unregister) {
         }
     } else {
         Write-Host "Task $taskPath$taskName is not registered." -ForegroundColor DarkGray
-    }
-    $ts = Get-TailscaleExe
-    if (Test-Path -LiteralPath $ts) {
-        Invoke-Step 'tailscale serve --https=443 off' { & $ts serve --https=443 off | Out-Null }
     }
     Write-Host "Reports under $dataRoot\server\ were kept. Remove them manually if no longer needed." -ForegroundColor DarkGray
     return
@@ -129,32 +118,8 @@ if (Test-ServerRestartNeeded -Copied $copied -DefinitionChanged $definitionChang
     Write-Host "Task $taskPath$taskName is running and unchanged; left as is." -ForegroundColor DarkGray
 }
 
-# Runs tailscale.exe with a time limit: `serve` can sit waiting for someone to enable
-# Serve / HTTPS in the admin console. Returns the output; throws on failure or timeout.
-function Invoke-TailscaleServe([string]$Exe, [string[]]$Arguments, [int]$TimeoutSeconds = 30) {
-    $out = Join-Path ([IO.Path]::GetTempPath()) "tailscale-serve-$PID.txt"
-    $err = "$out.err"
-    $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    $finished = $p.WaitForExit($TimeoutSeconds * 1000)
-    if (-not $finished) { try { $p.Kill() } catch { } }
-    $text = ((@($out, $err) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Content -LiteralPath $_ -Raw }) -join "`n").Trim()
-    Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
-    if ($text) { Write-Host $text -ForegroundColor DarkGray }
-    if (-not $finished) { throw "tailscale serve did not finish in ${TimeoutSeconds}s (enable Serve / HTTPS in the admin console? see windows/FLEET.md): $text" }
-    if ($p.ExitCode -ne 0) { throw "tailscale serve exited with $($p.ExitCode) (is HTTPS enabled for the tailnet? see windows/FLEET.md): $text" }
-}
-
-# 3. Publish over the tailnet with HTTPS (the tailnet must have HTTPS certificates enabled).
-$ts = Get-TailscaleExe
-if (Test-Path -LiteralPath $ts) {
-    Invoke-Step "tailscale serve --bg --https=443 http://localhost:$Port" {
-        Invoke-TailscaleServe $ts @('serve', '--bg', '--https=443', "http://localhost:$Port")
-    }
-} elseif ($DryRun) {
-    Write-Host '[DRY RUN] tailscale.exe not found: tailscale serve would fail.' -ForegroundColor Yellow
-} else {
-    throw "tailscale.exe not found ($ts). Install Tailscale first."
-}
+# 3. tailscale serve はここでは設定しない。tailnet への公開は workspace の fileserve（proxy.py、127.0.0.1:8080）が受け持ち、
+#    https://<この PC>/fleet/ と /api/ をこのサーバー（localhost:<Port>）に中継する。
 
 # 4. After a (re)start, wait a little for the server to answer (a warning only).
 if ($restarted) {
